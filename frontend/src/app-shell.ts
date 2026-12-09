@@ -135,20 +135,10 @@ export function renderSheetSkeleton() {
   return `
     <section class="sheet-workbook sheet-skeleton" aria-busy="true">
       <span class="skeleton-sr">Loading sheet workbook...</span>
-      <div class="sheet-workbook__panel sheet-workbook__masthead sheet-skeleton__masthead" aria-hidden="true">
-        <div class="sheet-workbook__title-row">
-          <div class="skeleton-block sheet-skeleton__title"></div>
-          <div class="skeleton-block sheet-skeleton__badge"></div>
-        </div>
-        <div class="sheet-workbook__masthead-actions sheet-skeleton__masthead-actions">
-          <div class="skeleton-block sheet-skeleton__upstream"></div>
-          <div class="skeleton-block sheet-skeleton__credit"></div>
-        </div>
-      </div>
-      <div class="sheet-workbook__panel sheet-workbook__toolbar sheet-skeleton__toolbar" aria-hidden="true">
-        <div class="sheet-workbook__tabs sheet-skeleton__tabs">${tabs}</div>
-        <div class="sheet-workbook__toolbar-side">
-          <div class="skeleton-block sheet-workbook__search sheet-skeleton__search"></div>
+      <div class="sheet-bar sheet-skeleton__toolbar" aria-hidden="true">
+        <div class="sheet-bar__tabs sheet-skeleton__tabs">${tabs}</div>
+        <div class="sheet-bar__tools">
+          <div class="skeleton-block sheet-skeleton__search"></div>
         </div>
       </div>
       <section class="sheet-workbook__grid sheet-skeleton__grid" aria-hidden="true">

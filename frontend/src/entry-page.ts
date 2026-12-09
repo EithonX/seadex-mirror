@@ -92,22 +92,23 @@ export function renderEntryContent(payload: EntryPayload): string {
                 `
                   : ""
               }
-              <div class="entry-meta-wrap">
-                <div class="entry-meta-row">
-                  <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season)) + " " : ""}${entry.seasonYear ?? entry.startYear ?? "Unknown"}</span>
-                  <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
-                </div>
-                <div class="entry-meta-row">
-                  <span title="Average Score">${renderStarIcon()} ${entry.averageScore ? `${entry.averageScore}%` : "No score"}</span>
-                  <span title="Status">${entry.status ? escapeHtml(capitalize(entry.status.toLowerCase())) : "Unknown"} ${renderActivityIcon()}</span>
-                </div>
-                <div class="entry-meta-row">
-                  <span title="Created on">${renderCalendarPlusIcon()} ${formatDate(entry.sourceCreatedAt)}</span>
-                  <span title="Updated on">${formatDate(entry.sourceUpdatedAt)} ${renderCalendarUpIcon()}</span>
-                </div>
-              </div>
             </div>
           </section>
+
+          <div class="entry-meta-wrap">
+            <div class="entry-meta-row">
+              <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season)) + " " : ""}${entry.seasonYear ?? entry.startYear ?? "Unknown"}</span>
+              <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
+            </div>
+            <div class="entry-meta-row">
+              <span title="Average Score">${renderStarIcon()} ${entry.averageScore ? `${entry.averageScore}%` : "No score"}</span>
+              <span title="Status">${entry.status ? escapeHtml(capitalize(entry.status.toLowerCase())) : "Unknown"} ${renderActivityIcon()}</span>
+            </div>
+            <div class="entry-meta-row">
+              <span title="Created on">${renderCalendarPlusIcon()} ${formatDate(entry.sourceCreatedAt)}</span>
+              <span title="Updated on">${formatDate(entry.sourceUpdatedAt)} ${renderCalendarUpIcon()}</span>
+            </div>
+          </div>
 
           ${entry.comparisonLinks.length ? renderComparisonsSection(entry.comparisonLinks) : ""}
 

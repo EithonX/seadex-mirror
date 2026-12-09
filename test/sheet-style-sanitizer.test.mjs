@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  adaptSheetFillForTheme,
+  adaptSheetTextForDark,
+  isChromaticHexColor,
   normalizeWorkbookArgbColor,
   sanitizeFontSizePt,
   sanitizeFontWeight,
@@ -52,4 +55,36 @@ test("font family sanitization strips syntax-breaking characters", () => {
   assert.ok(malicious);
   assert.doesNotMatch(malicious, /[<>;{}]/u);
   assert.equal(sanitizeSheetFontFamily(";;;{}{}"), null);
+});
+
+test("dark-mode fill adaptation preserves distinct chromatic status hues and ignores white fills", () => {
+  assert.equal(adaptSheetFillForTheme("#ffffff", true), null);
+  assert.equal(adaptSheetFillForTheme("#ffffff", false), null);
+
+  const yellowDark = adaptSheetFillForTheme("#ffe89a", true);
+  const redDark = adaptSheetFillForTheme("#ff9494", true);
+  const purpleDark = adaptSheetFillForTheme("#d37abc", true);
+  assert.ok(yellowDark?.chromatic && /^#[0-9a-f]{6}$/u.test(yellowDark.background));
+  assert.ok(redDark?.chromatic && /^#[0-9a-f]{6}$/u.test(redDark.background));
+  assert.ok(purpleDark?.chromatic && /^#[0-9a-f]{6}$/u.test(purpleDark.background));
+  assert.notEqual(yellowDark.background, redDark.background);
+  assert.notEqual(redDark.background, purpleDark.background);
+
+  const purpleLight = adaptSheetFillForTheme("#d37abc", false);
+  assert.equal(purpleLight?.background, "#d37abc");
+  assert.equal(purpleLight?.text, "#18181b");
+});
+
+test("dark-mode text adaptation avoids black-on-dark while preserving semantic colors", () => {
+  assert.equal(adaptSheetTextForDark("#000000"), null);
+  assert.equal(adaptSheetTextForDark("#181818"), null);
+
+  const darkRed = adaptSheetTextForDark("#990000");
+  const darkPurple = adaptSheetTextForDark("#674ea7");
+  assert.ok(darkRed && /^#[0-9a-f]{6}$/u.test(darkRed) && darkRed !== "#990000");
+  assert.ok(darkPurple && /^#[0-9a-f]{6}$/u.test(darkPurple) && darkPurple !== "#674ea7");
+
+  assert.equal(isChromaticHexColor("#cc0000"), true);
+  assert.equal(isChromaticHexColor("#000000"), false);
+  assert.equal(isChromaticHexColor("#ffffff"), false);
 });

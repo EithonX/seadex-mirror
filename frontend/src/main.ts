@@ -785,79 +785,176 @@ async function renderSheet(navId: number) {
   let activeSheet = sheetRenderer.resolveSheetWorkbookSheet(workbook, state.tab);
   const creditLabel = workbook.credit?.label ?? "Original sheet by SeaSmoke#0002";
   const creditUrl = safeExternalUrl(workbook.credit?.url ?? null);
+  const legendItems = sheetRenderer.extractSheetWorkbookLegend(workbook);
 
   setMainView(
     "page page--sheet",
     `
       <section class="sheet-workbook">
-        <div class="sheet-workbook__panel sheet-workbook__masthead">
-          <div class="sheet-workbook__title-row">
-            <h1 class="sheet-workbook__title">SeaDex Sheets <span class="sheet-workbook__badge">Mirror</span></h1>
-          </div>
-          <div class="sheet-workbook__masthead-actions">
-            <a class="sheet-workbook__upstream" href="${escapeHtml(UPSTREAM_SHEET_URL)}" target="_blank" rel="noreferrer">
-              ${renderExternalIcon()}
-              Open upstream
-            </a>
-            <span class="sheet-workbook__credit">
-              ${creditUrl
-                  ? `<a href="${escapeHtml(creditUrl)}" target="_blank" rel="noreferrer">${escapeHtml(creditLabel)}</a>`
-                  : `<strong>${escapeHtml(creditLabel)}</strong>`
+        <div class="sheet-bar">
+          <div class="sheet-bar__top">
+            <div class="sheet-bar__tabs" role="tablist" aria-label="Workbook tabs">
+              ${workbook.sheets
+                .map((sheet) => {
+                  const safeTabColor = sheetRenderer.sanitizeSheetColor(sheet.tabColor);
+                  return `
+                    <button
+                      class="sheet-bar__tab${sheet.slug === activeSheet.slug ? " is-active" : ""}"
+                      type="button"
+                      role="tab"
+                      aria-selected="${sheet.slug === activeSheet.slug ? "true" : "false"}"
+                      data-sheet-tab="${escapeHtml(sheet.slug)}"
+                      ${safeTabColor ? `style="--sheet-tab-accent:${safeTabColor}"` : ""}
+                    >
+                      ${escapeHtml(sheet.name)}
+                    </button>
+                  `;
+                })
+                .join("")}
+            </div>
+
+            <div class="sheet-bar__actions">
+              ${
+                legendItems.length > 0
+                  ? `
+                    <button
+                      type="button"
+                      id="sheet-legend-trigger"
+                      class="sheet-bar__btn"
+                      aria-expanded="false"
+                      aria-controls="sheet-legend-popover"
+                    >
+                      Legend
+                    </button>
+                  `
+                  : ""
               }
-            </span>
-          </div>
-        </div>
-
-        <div class="sheet-workbook__panel sheet-workbook__toolbar">
-          <div class="sheet-workbook__tabs" role="tablist" aria-label="Workbook tabs">
-            ${workbook.sheets
-              .map((sheet) => {
-                const safeTabColor = sheetRenderer.sanitizeSheetColor(sheet.tabColor);
-                return `
-                  <button
-                    class="sheet-workbook__tab${sheet.slug === activeSheet.slug ? " is-active" : ""}"
-                    type="button"
-                    role="tab"
-                    aria-selected="${sheet.slug === activeSheet.slug ? "true" : "false"}"
-                    data-sheet-tab="${escapeHtml(sheet.slug)}"
-                    ${safeTabColor ? `style="--sheet-tab-accent:${safeTabColor}"` : ""}
-                  >
-                    <span class="sheet-workbook__tab-dot"></span>
-                    ${escapeHtml(sheet.name)}
-                  </button>
-                `;
-              })
-              .join("")}
+              <a
+                class="sheet-bar__btn sheet-bar__btn--upstream"
+                href="${escapeHtml(UPSTREAM_SHEET_URL)}"
+                target="_blank"
+                rel="noreferrer"
+                title="Open upstream sheet"
+                aria-label="Open upstream sheet"
+              >
+                ${renderExternalIcon()}
+                <span>Upstream</span>
+              </a>
+            </div>
           </div>
 
-          <div class="sheet-workbook__toolbar-side">
-            <label class="sheet-workbook__search" for="sheet-workbook-query">
+          <div class="sheet-bar__tools">
+            <label class="sheet-bar__search" for="sheet-workbook-query">
               ${renderSearchIcon()}
               <input
                 id="sheet-workbook-query"
                 type="search"
                 value="${escapeHtml(state.query)}"
-                placeholder="Find in current tab..."
+                placeholder="Find in tab..."
                 autocomplete="off"
               />
+              <span id="sheet-workbook-count" class="sheet-bar__count" aria-live="polite"></span>
             </label>
           </div>
+
+          ${sheetRenderer.renderSheetLegendPopover(legendItems, creditLabel, creditUrl, UPSTREAM_SHEET_URL)}
         </div>
 
         <section id="sheet-workbook-grid" class="sheet-workbook__grid" aria-live="polite"></section>
+
+        <div class="sheet-statusbar">
+          <span id="sheet-statusbar-info" class="sheet-statusbar__info"></span>
+          <div class="sheet-statusbar__right">
+            <span>
+              ${
+                creditUrl
+                  ? `<a href="${escapeHtml(creditUrl)}" target="_blank" rel="noreferrer">${escapeHtml(creditLabel)}</a>`
+                  : escapeHtml(creditLabel)
+              }
+            </span>
+            <span class="sheet-statusbar__sep">&bull;</span>
+            <a href="${escapeHtml(UPSTREAM_SHEET_URL)}" target="_blank" rel="noreferrer">Open upstream &nearr;</a>
+          </div>
+        </div>
       </section>
     `,
   );
 
   const grid = query<HTMLElement>("#sheet-workbook-grid");
   const queryInput = query<HTMLInputElement>("#sheet-workbook-query");
+  const countEl = document.getElementById("sheet-workbook-count");
+  const statusInfoEl = document.getElementById("sheet-statusbar-info");
+  const legendTrigger = document.getElementById("sheet-legend-trigger") as HTMLButtonElement | null;
+  const legendPopover = document.getElementById("sheet-legend-popover");
   const tabButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-sheet-tab]")];
+
+  const closeLegendPopover = () => {
+    if (!legendPopover || legendPopover.hidden) {
+      return;
+    }
+    legendPopover.hidden = true;
+    legendTrigger?.setAttribute("aria-expanded", "false");
+  };
+
+  const onDocumentClick = (event: MouseEvent) => {
+    if (!legendPopover || legendPopover.hidden) {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && (legendPopover.contains(target) || legendTrigger?.contains(target))) {
+      return;
+    }
+    closeLegendPopover();
+  };
+
+  const onDocumentKeydown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      closeLegendPopover();
+    }
+  };
+
+  if (legendTrigger && legendPopover) {
+    legendTrigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const willOpen = legendPopover.hidden;
+      legendPopover.hidden = !willOpen;
+      legendTrigger.setAttribute("aria-expanded", String(willOpen));
+    });
+    legendPopover.querySelector("[data-sheet-legend-close]")?.addEventListener("click", closeLegendPopover);
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onDocumentKeydown);
+  }
+
+  routeCleanup = () => {
+    document.removeEventListener("click", onDocumentClick);
+    document.removeEventListener("keydown", onDocumentKeydown);
+    cleanupSheetRoute();
+  };
 
   const renderWorkbook = () => {
     activeSheet = sheetRenderer.resolveSheetWorkbookSheet(workbook, state.tab);
     const rendered = sheetRenderer.renderSheetWorkbookGrid(workbook, activeSheet, state.query);
 
     grid.innerHTML = rendered.html;
+
+    if (legendTrigger) {
+      legendTrigger.hidden = activeSheet.slug === "notes";
+      if (activeSheet.slug === "notes") {
+        closeLegendPopover();
+      }
+    }
+
+    const compactCount = state.query
+      ? `${rendered.matchCount.toLocaleString()}/${rendered.totalCount.toLocaleString()}`
+      : `${rendered.totalCount.toLocaleString()}`;
+    if (countEl) {
+      countEl.textContent = compactCount;
+    }
+    if (statusInfoEl) {
+      statusInfoEl.textContent = state.query
+        ? `${activeSheet.name} · ${rendered.matchCount.toLocaleString()} of ${rendered.totalCount.toLocaleString()} rows`
+        : `${activeSheet.name} · ${rendered.totalCount.toLocaleString()} rows`;
+    }
 
     for (const button of tabButtons) {
       const isActive = button.dataset.sheetTab === activeSheet.slug;

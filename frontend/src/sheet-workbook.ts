@@ -8,14 +8,16 @@ import {
   type SheetWorkbookSheet,
 } from "../../shared/mirror";
 import {
-  sanitizeFontSizePt,
+  adaptSheetFillForTheme,
+  adaptSheetTextForDark,
+  isChromaticHexColor,
   sanitizeFontWeight,
   sanitizeHexColor,
   sanitizeHorizontalAlign,
-  sanitizeSheetFontFamily,
   sanitizeVerticalAlign,
 } from "../../shared/sheet-style-sanitizer.mjs";
 import { escapeHtml, safeExternalUrl } from "./html";
+import { renderCloseIcon } from "./icons";
 
 const URL_PATTERN = /(https?:\/\/[^\s<]+)/g;
 
@@ -27,13 +29,27 @@ const HYPERLINK_COLORS = new Set([
   "#0066cc",
 ]);
 
+const MAX_FROZEN_DATA_COLUMNS = 1;
+
+const KNOWN_COLUMN_KEYS = new Set([
+  "title",
+  "alternate-title",
+  "best-release",
+  "alternate-release",
+  "dual-audio",
+  "notes",
+  "comparisons",
+  "updated",
+]);
+
 type VisibleColumn = {
   index: number;
   letter: string;
   key: string;
   label: string;
-  widthPx: number;
-  stickyLeft: number | null;
+  widthPx: number | null;
+  colClass: string;
+  frozen: boolean;
 };
 
 type MergeLookups = {
@@ -78,7 +94,6 @@ type CatalogSheetModel = {
   rows: TableRow[];
   groups: TableGroup[];
   groupedColumnIndexes: Set<number>;
-  numberColumnWidth: number;
   headerHtml: string;
   colgroupHtml: string;
 };
@@ -92,9 +107,17 @@ type NotesSheetModel = {
   legend: LegendBlock[];
 };
 
+export type SheetLegendItem = {
+  label: string;
+  description: string;
+  labelCell: SheetWorkbookCell;
+  bodyCell: SheetWorkbookCell | null;
+};
+
 export type RenderSheetWorkbookGridResult = {
   html: string;
   matchCount: number;
+  totalCount: number;
   firstMatchAddress: string | null;
 };
 
@@ -124,6 +147,74 @@ export function resolveSheetWorkbookSheet(
   );
 }
 
+export function extractSheetWorkbookLegend(workbook: SheetWorkbookPayload): SheetLegendItem[] {
+  const notesSheet = workbook.sheets.find((sheet) => sheet.slug === "notes");
+  if (!notesSheet) {
+    return [];
+  }
+
+  const { legend } = getNotesSheetModel(notesSheet);
+  const items: SheetLegendItem[] = [];
+  for (const entry of legend) {
+    if (!entry.labelCell || !entry.labelCell.display.trim()) {
+      continue;
+    }
+    items.push({
+      label: entry.labelCell.display.trim(),
+      description: entry.bodyCell?.display.trim() ?? "",
+      labelCell: entry.labelCell,
+      bodyCell: entry.bodyCell,
+    });
+  }
+  return items;
+}
+
+export function renderSheetLegendPopover(
+  items: SheetLegendItem[],
+  creditLabel: string,
+  creditUrl: string | null,
+  upstreamUrl: string,
+): string {
+  if (items.length === 0) {
+    return "";
+  }
+
+  const rowsHtml = items
+    .map(
+      (item) => compactHtml(`
+        <tr>
+          <td class="sheet-legend-pop__swatch sheet-style-${item.labelCell.styleId}">
+            ${renderPlainCellMarkup(item.labelCell)}
+          </td>
+          <td class="sheet-legend-pop__meaning">
+            ${item.bodyCell ? renderCellText(item.bodyCell) : escapeHtml(item.description || "-")}
+          </td>
+        </tr>
+      `),
+    )
+    .join("");
+
+  return compactHtml(`
+    <div id="sheet-legend-popover" class="sheet-legend-pop" role="dialog" aria-label="Sheet color and formatting legend" hidden>
+      <div class="sheet-legend-pop__head">
+        <span>Legend</span>
+        <button type="button" class="sheet-legend-pop__close" data-sheet-legend-close aria-label="Close legend">
+          ${renderCloseIcon()}
+        </button>
+      </div>
+      <div class="sheet-legend-pop__body">
+        <table class="sheet-legend-pop__table">
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <div class="sheet-legend-pop__foot">
+        <span>${creditUrl ? `<a href="${escapeHtml(creditUrl)}" target="_blank" rel="noreferrer">${escapeHtml(creditLabel)}</a>` : escapeHtml(creditLabel)}</span>
+        <a href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">Open upstream &nearr;</a>
+      </div>
+    </div>
+  `);
+}
+
 export function renderSheetWorkbookStyleRules(styles: SheetWorkbookCellStyle[]) {
   return styles
     .map((style, index) => {
@@ -150,7 +241,7 @@ export function renderSheetWorkbookGrid(
 }
 
 function renderCatalogLikeSheet(sheet: SheetWorkbookSheet, searchQuery: string): RenderSheetWorkbookGridResult {
-  const { visibleColumns, groups, groupedColumnIndexes, numberColumnWidth, headerHtml, colgroupHtml } =
+  const { visibleColumns, rows, groups, groupedColumnIndexes, headerHtml, colgroupHtml } =
     getCatalogSheetModel(sheet);
   const query = searchQuery.trim().toLowerCase();
   const filteredGroups = query
@@ -162,13 +253,13 @@ function renderCatalogLikeSheet(sheet: SheetWorkbookSheet, searchQuery: string):
         .map((group) =>
           group.rows
             .map((row, rowOffset) => {
+              const isGroupEnd = rowOffset === group.rows.length - 1;
               const numberCellHtml =
                 rowOffset === 0
                   ? compactHtml(`
                       <td
-                        class="sheet-table__cell sheet-table__cell--number"
+                        class="sheet-table__cell sheet-table__cell--number sheet-col--num"
                         rowspan="${group.rows.length}"
-                        style="width:${numberColumnWidth}px; min-width:${numberColumnWidth}px; max-width:${numberColumnWidth}px;"
                       >
                         <div class="sheet-cell-body"><div class="sheet-cell-text">${group.number}</div></div>
                       </td>
@@ -191,16 +282,21 @@ function renderCatalogLikeSheet(sheet: SheetWorkbookSheet, searchQuery: string):
 
                   const classes = [
                     "sheet-table__cell",
+                    cell.column.colClass,
                     `sheet-style-${cell.sourceCell.styleId}`,
-                    cell.column.stickyLeft !== null ? "sheet-table__cell--frozen" : "",
+                    cell.column.frozen ? "sheet-table__cell--frozen" : "",
                     shouldGroupCell ? "sheet-table__cell--grouped" : "",
                   ].filter(Boolean);
+
+                  const inlineWidth =
+                    cell.column.widthPx !== null
+                      ? ` style="width:${cell.column.widthPx}px; min-width:${cell.column.widthPx}px; max-width:${cell.column.widthPx}px;"`
+                      : "";
 
                   return compactHtml(`
                     <td
                       class="${classes.join(" ")}"
-                      data-sheet-cell="${escapeHtml(cell.address)}"
-                      style="width:${cell.column.widthPx}px; min-width:${cell.column.widthPx}px; max-width:${cell.column.widthPx}px;${cell.column.stickyLeft !== null ? ` left:${cell.column.stickyLeft}px;` : ""}"
+                      data-sheet-cell="${escapeHtml(cell.address)}"${inlineWidth}
                       ${shouldGroupCell ? `rowspan="${group.rows.length}"` : ""}
                     >
                       ${renderTableCellBody(cell)}
@@ -209,7 +305,7 @@ function renderCatalogLikeSheet(sheet: SheetWorkbookSheet, searchQuery: string):
                 })
                 .join("");
 
-              return `<tr class="sheet-table__row">${numberCellHtml}${cellsHtml}</tr>`;
+              return `<tr class="sheet-table__row${isGroupEnd ? " sheet-table__row--group-end" : ""}">${numberCellHtml}${cellsHtml}</tr>`;
             })
             .join(""),
         )
@@ -229,6 +325,7 @@ function renderCatalogLikeSheet(sheet: SheetWorkbookSheet, searchQuery: string):
       </div>
     `),
     matchCount: filteredGroups.reduce((sum, group) => sum + group.rows.length, 0),
+    totalCount: rows.length,
     firstMatchAddress: filteredGroups[0]?.rows[0]?.cells[0]?.address ?? null,
   };
 }
@@ -302,43 +399,58 @@ function renderNotesSheet(sheet: SheetWorkbookSheet, searchQuery: string): Rende
   return {
     html: compactHtml(`
       <div class="sheet-notes-sheet">
-        <section class="sheet-notes-section">
-          <table class="sheet-notes-table" aria-label="${escapeHtml(title)}">
-            <colgroup>
-              <col class="sheet-notes-table__number-col" />
-              <col class="sheet-notes-table__body-col" />
-            </colgroup>
-            <thead>
-              <tr>
-                <th class="sheet-notes-table__title${titleCell ? ` sheet-style-${titleCell.styleId}` : ""}" colspan="2">${escapeHtml(title)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${notesHtml}
-            </tbody>
-          </table>
-        </section>
+        <div class="sheet-notes-sheet__inner">
+          ${
+            filteredLegend.length
+              ? `
+                <section class="sheet-notes-section">
+                  <table class="sheet-legend-table" aria-label="${escapeHtml(legendTitle)}">
+                    <colgroup>
+                      <col class="sheet-legend-table__label-col" />
+                      <col class="sheet-legend-table__body-col" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th class="sheet-legend-table__title${legendTitleCell ? ` sheet-style-${legendTitleCell.styleId}` : ""}" colspan="2">${escapeHtml(legendTitle)}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${legendHtml}
+                    </tbody>
+                  </table>
+                </section>
+              `
+              : ""
+          }
 
-        <section class="sheet-notes-section">
-          <table class="sheet-legend-table" aria-label="${escapeHtml(legendTitle)}">
-            <colgroup>
-              <col class="sheet-legend-table__label-col" />
-              <col class="sheet-legend-table__body-col" />
-            </colgroup>
-            <thead>
-              <tr>
-                <th class="sheet-legend-table__title${legendTitleCell ? ` sheet-style-${legendTitleCell.styleId}` : ""}" colspan="2">${escapeHtml(legendTitle)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${legendHtml}
-            </tbody>
-          </table>
-        </section>
-        ${emptyState}
+          ${
+            filteredNotes.length
+              ? `
+                <section class="sheet-notes-section">
+                  <table class="sheet-notes-table" aria-label="${escapeHtml(title)}">
+                    <colgroup>
+                      <col class="sheet-notes-table__number-col" />
+                      <col class="sheet-notes-table__body-col" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th class="sheet-notes-table__title${titleCell ? ` sheet-style-${titleCell.styleId}` : ""}" colspan="2">${escapeHtml(title)}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${notesHtml}
+                    </tbody>
+                  </table>
+                </section>
+              `
+              : ""
+          }
+          ${emptyState}
+        </div>
       </div>
     `),
     matchCount,
+    totalCount: notes.length + legend.length,
     firstMatchAddress,
   };
 }
@@ -356,9 +468,8 @@ function getCatalogSheetModel(sheet: SheetWorkbookSheet): CatalogSheetModel {
   const rows = buildTableRows(sheet, headerRow, visibleColumns, lookups, sourceCells);
   const groups = buildTableGroups(rows);
   const groupedColumnIndexes = new Set(visibleColumns.slice(0, 2).map((column) => column.index));
-  const numberColumnWidth = 56;
-  const headerHtml = renderCatalogHeaderHtml(headerRow, visibleColumns, numberColumnWidth);
-  const colgroupHtml = renderCatalogColgroupHtml(visibleColumns, numberColumnWidth);
+  const headerHtml = renderCatalogHeaderHtml(headerRow, visibleColumns);
+  const colgroupHtml = renderCatalogColgroupHtml(visibleColumns);
 
   const model: CatalogSheetModel = {
     headerRow,
@@ -366,7 +477,6 @@ function getCatalogSheetModel(sheet: SheetWorkbookSheet): CatalogSheetModel {
     rows,
     groups,
     groupedColumnIndexes,
-    numberColumnWidth,
     headerHtml,
     colgroupHtml,
   };
@@ -385,18 +495,10 @@ function getNotesSheetModel(sheet: SheetWorkbookSheet): NotesSheetModel {
   return model;
 }
 
-function renderCatalogHeaderHtml(
-  headerRow: SheetWorkbookRow,
-  visibleColumns: VisibleColumn[],
-  numberColumnWidth: number,
-) {
+function renderCatalogHeaderHtml(headerRow: SheetWorkbookRow, visibleColumns: VisibleColumn[]) {
   return [
     compactHtml(`
-      <th
-        class="sheet-table__head sheet-table__head--number"
-        scope="col"
-        style="width:${numberColumnWidth}px; min-width:${numberColumnWidth}px; max-width:${numberColumnWidth}px;"
-      >
+      <th class="sheet-table__head sheet-table__head--number sheet-col--num" scope="col">
         <div class="sheet-cell-body"><div class="sheet-cell-text">#</div></div>
       </th>
     `),
@@ -406,11 +508,15 @@ function renderCatalogHeaderHtml(
         return "";
       }
 
+      const inlineWidth =
+        column.widthPx !== null
+          ? ` style="width:${column.widthPx}px; min-width:${column.widthPx}px; max-width:${column.widthPx}px;"`
+          : "";
+
       return compactHtml(`
         <th
-          class="sheet-table__head sheet-style-${headerCell.styleId}${column.stickyLeft !== null ? " sheet-table__head--frozen" : ""}"
-          scope="col"
-          style="width:${column.widthPx}px; min-width:${column.widthPx}px; max-width:${column.widthPx}px;${column.stickyLeft !== null ? ` left:${column.stickyLeft}px;` : ""}"
+          class="sheet-table__head ${column.colClass} sheet-style-${headerCell.styleId}${column.frozen ? " sheet-table__head--frozen" : ""}"
+          scope="col"${inlineWidth}
         >
           <div class="sheet-cell-body"><div class="sheet-cell-text">${escapeHtml(column.label)}</div></div>
         </th>
@@ -419,10 +525,13 @@ function renderCatalogHeaderHtml(
   ].join("");
 }
 
-function renderCatalogColgroupHtml(visibleColumns: VisibleColumn[], numberColumnWidth: number) {
+function renderCatalogColgroupHtml(visibleColumns: VisibleColumn[]) {
   return [
-    `<col style="width:${numberColumnWidth}px" data-sheet-column="number" />`,
-    ...visibleColumns.map((column) => `<col style="width:${column.widthPx}px" data-sheet-column="${escapeHtml(column.letter)}" />`),
+    `<col class="sheet-col--num" data-sheet-column="number" />`,
+    ...visibleColumns.map((column) => {
+      const styleAttr = column.widthPx !== null ? ` style="width:${column.widthPx}px"` : "";
+      return `<col class="${column.colClass}"${styleAttr} data-sheet-column="${escapeHtml(column.letter)}" />`;
+    }),
   ].join("");
 }
 
@@ -524,51 +633,24 @@ function buildTableGroups(rows: TableRow[]): TableGroup[] {
 function buildVisibleColumns(sheet: SheetWorkbookSheet, headerRow: SheetWorkbookRow): VisibleColumn[] {
   const columnMap = new Map(sheet.columns.map((column) => [column.index, column]));
   const headerCells = [...headerRow.cells].filter((cell) => cell.display.trim()).sort((left, right) => left.col - right.col);
-  const stickyCount = Math.max(0, sheet.frozenColumns ?? 0);
-  let stickyLeft = 0;
+  const stickyCount = Math.min(MAX_FROZEN_DATA_COLUMNS, Math.max(0, sheet.frozenColumns ?? 1));
 
   return headerCells.map((headerCell, visibleIndex) => {
     const label = headerCell.display.trim();
     const key = normalizeKey(label);
     const sheetColumn = columnMap.get(headerCell.col) ?? makeFallbackColumn(headerCell.col);
-    const widthPx = getPreferredColumnWidth(key, sheetColumn.width);
-    const sticky = visibleIndex < stickyCount ? stickyLeft : null;
-    if (sticky !== null) {
-      stickyLeft += widthPx;
-    }
+    const isKnown = KNOWN_COLUMN_KEYS.has(key);
 
     return {
       index: sheetColumn.index,
       letter: sheetColumn.letter,
       key,
       label,
-      widthPx,
-      stickyLeft: sticky,
+      widthPx: isKnown ? null : Math.max(72, Math.min(340, toSheetColumnPixels(sheetColumn.width))),
+      colClass: isKnown ? `sheet-col--${key}` : "sheet-col--default",
+      frozen: visibleIndex < stickyCount,
     };
   });
-}
-
-function getPreferredColumnWidth(key: string, rawWidth: number | null | undefined) {
-  switch (key) {
-    case "title":
-      return 314;
-    case "alternate-title":
-      return 318;
-    case "best-release":
-      return 252;
-    case "alternate-release":
-      return 252;
-    case "dual-audio":
-      return 108;
-    case "notes":
-      return 560;
-    case "comparisons":
-      return 280;
-    case "updated":
-      return 116;
-    default:
-      return Math.max(72, Math.min(360, toSheetColumnPixels(rawWidth)));
-  }
 }
 
 function buildMergeLookups(sheet: SheetWorkbookSheet): MergeLookups {
@@ -735,14 +817,21 @@ function renderRichText(richText: SheetWorkbookRichTextRun[], hyperlink: string 
   const hasRunLevelHyperlinks = richText.some((run) => Boolean(run.hyperlink));
   const rendered = richText
     .map((run) => {
-      const style = renderInlineRichTextStyle(run);
+      const { style, className } = renderInlineRichTextAttrs(run);
       const runHref = safeExternalUrl(run.hyperlink);
       if (runHref) {
-        return `<a class="sheet-link" href="${escapeHtml(runHref)}" target="_blank" rel="noreferrer"${style ? ` style="${escapeHtml(style)}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</a>`;
+        const linkClasses = className ? `sheet-link ${className}` : "sheet-link";
+        return `<a class="${linkClasses}" href="${escapeHtml(runHref)}" target="_blank" rel="noreferrer"${style ? ` style="${escapeHtml(style)}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</a>`;
       }
 
-      const linked = renderAutoLinkedText(run.text, style);
-      return linked || `<span${style ? ` style="${escapeHtml(style)}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</span>`;
+      const linked = renderAutoLinkedText(run.text, style, className);
+      if (linked) {
+        return linked;
+      }
+      if (!style && !className) {
+        return escapeHtml(run.text).replace(/\n/g, "<br />");
+      }
+      return `<span${className ? ` class="${className}"` : ""}${style ? ` style="${escapeHtml(style)}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</span>`;
     })
     .join("");
 
@@ -761,7 +850,7 @@ function renderPlainText(text: string, hyperlink: string | null) {
     return "";
   }
 
-  const linked = renderAutoLinkedText(text, "");
+  const linked = renderAutoLinkedText(text, "", "");
   if (linked) {
     return linked;
   }
@@ -774,7 +863,7 @@ function renderPlainText(text: string, hyperlink: string | null) {
   return escapeHtml(text).replace(/\n/g, "<br />");
 }
 
-function renderAutoLinkedText(text: string, inlineStyle: string) {
+function renderAutoLinkedText(text: string, inlineStyle: string, className: string) {
   if (!URL_PATTERN.test(text)) {
     URL_PATTERN.lastIndex = 0;
     return "";
@@ -782,6 +871,8 @@ function renderAutoLinkedText(text: string, inlineStyle: string) {
 
   URL_PATTERN.lastIndex = 0;
   const escapedStyle = inlineStyle ? ` style="${escapeHtml(inlineStyle)}"` : "";
+  const spanClass = className ? ` class="${className}"` : "";
+  const linkClass = className ? `sheet-link ${className}` : "sheet-link";
   let html = "";
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -791,27 +882,30 @@ function renderAutoLinkedText(text: string, inlineStyle: string) {
     const safeUrl = safeExternalUrl(url);
     const before = text.slice(lastIndex, match.index);
     if (before) {
-      html += `<span${escapedStyle}>${escapeHtml(before).replace(/\n/g, "<br />")}</span>`;
+      html += `<span${spanClass}${escapedStyle}>${escapeHtml(before).replace(/\n/g, "<br />")}</span>`;
     }
     html += safeUrl
-      ? `<a class="sheet-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer"${escapedStyle}>${escapeHtml(url)}</a>`
+      ? `<a class="${linkClass}" href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer"${escapedStyle}>${escapeHtml(url)}</a>`
       : escapeHtml(url);
     lastIndex = match.index + url.length;
   }
 
   const trailing = text.slice(lastIndex);
   if (trailing) {
-    html += `<span${escapedStyle}>${escapeHtml(trailing).replace(/\n/g, "<br />")}</span>`;
+    html += `<span${spanClass}${escapedStyle}>${escapeHtml(trailing).replace(/\n/g, "<br />")}</span>`;
   }
 
   URL_PATTERN.lastIndex = 0;
   return html;
 }
 
-function renderInlineRichTextStyle(run: SheetWorkbookRichTextRun) {
+function renderInlineRichTextAttrs(run: SheetWorkbookRichTextRun): { style: string; className: string } {
   const declarations: string[] = [];
+  const classes: string[] = [];
+
   if (run.bold) {
     declarations.push("font-weight:700");
+    classes.push("sheet-run--bold");
   }
   if (run.italic) {
     declarations.push("font-style:italic");
@@ -832,31 +926,26 @@ function renderInlineRichTextStyle(run: SheetWorkbookRichTextRun) {
       declarations.push(`text-decoration-line:${lines.join(" ")}`);
     }
   }
+
   if (safeColor && !isLinkColor) {
-    declarations.push(`color:${safeColor}`);
+    const darkColor = adaptSheetTextForDark(safeColor);
+    if (darkColor) {
+      declarations.push(`--sheet-run-light:${safeColor}`);
+      declarations.push(`--sheet-run-dark:${darkColor}`);
+      classes.push("sheet-run--colored");
+    }
   }
-  const safeFont = sanitizeSheetFontFamily(run.fontName);
-  if (safeFont) {
-    declarations.push(`font-family:${safeFont}`);
-  }
-  const safeSize = sanitizeFontSizePt(run.fontSize);
-  if (safeSize !== null) {
-    declarations.push(`font-size:${safeSize}pt`);
-  }
-  return declarations.join(";");
+
+  return {
+    style: declarations.join(";"),
+    className: classes.join(" "),
+  };
 }
 
 function renderSheetWorkbookStyleDeclaration(style: SheetWorkbookCellStyle, isDark: boolean) {
   const declarations: string[] = [];
-  const safeFont = sanitizeSheetFontFamily(style.fontName);
-  if (safeFont) {
-    declarations.push(`font-family:${safeFont}`);
-  }
-  const safeSize = sanitizeFontSizePt(style.fontSize);
-  if (safeSize !== null) {
-    declarations.push(`font-size:${safeSize}pt`);
-  }
   const safeWeight = sanitizeFontWeight(style.fontWeight);
+  const isBold = safeWeight !== null && safeWeight >= 600;
   if (safeWeight !== null) {
     declarations.push(`font-weight:${safeWeight}`);
   }
@@ -865,7 +954,6 @@ function renderSheetWorkbookStyleDeclaration(style: SheetWorkbookCellStyle, isDa
   }
 
   const safeTextColor = sanitizeHexColor(style.textColor);
-  const safeBgColor = sanitizeHexColor(style.backgroundColor);
   const isLinkColor = Boolean(safeTextColor && HYPERLINK_COLORS.has(safeTextColor));
 
   if (style.underline || style.strike) {
@@ -881,27 +969,39 @@ function renderSheetWorkbookStyleDeclaration(style: SheetWorkbookCellStyle, isDa
     }
   }
 
-  const hasBg = Boolean(safeBgColor && safeBgColor !== "#ffffff");
-  const isWhiteBg = safeBgColor === "#ffffff";
+  const adaptedFill = adaptSheetFillForTheme(style.backgroundColor, isDark);
 
   if (isDark) {
-    if (hasBg && safeBgColor) {
-      declarations.push(`background:color-mix(in srgb, ${safeBgColor} 28%, var(--sheet-surface)) !important`);
-      declarations.push(`color:var(--sheet-text) !important`);
-    } else if (isWhiteBg) {
-      declarations.push(`background:transparent !important`);
-      declarations.push(`color:var(--sheet-text) !important`);
-    } else if (safeTextColor && !isLinkColor && safeTextColor !== "#000000") {
-      declarations.push(`color:${safeTextColor} !important`);
-    } else if (safeTextColor) {
-      declarations.push(`color:var(--sheet-text) !important`);
+    if (adaptedFill) {
+      declarations.push(`background-color:${adaptedFill.background} !important`);
+      if (safeTextColor && !isLinkColor && isChromaticHexColor(safeTextColor)) {
+        const adaptedText = adaptSheetTextForDark(safeTextColor);
+        declarations.push(`color:${adaptedText ?? adaptedFill.text} !important`);
+      } else {
+        declarations.push(`color:${isBold ? "#ffffff" : adaptedFill.text} !important`);
+      }
+    } else if (safeTextColor && !isLinkColor) {
+      const adaptedText = adaptSheetTextForDark(safeTextColor);
+      if (adaptedText) {
+        declarations.push(`color:${adaptedText} !important`);
+      } else if (isBold) {
+        declarations.push(`color:var(--sheet-text-bold) !important`);
+      }
+    } else if (isBold) {
+      declarations.push(`color:var(--sheet-text-bold) !important`);
     }
   } else {
-    if (safeTextColor && !isLinkColor) {
+    if (adaptedFill) {
+      declarations.push(`background-color:${adaptedFill.background} !important`);
+      if (safeTextColor && !isLinkColor && isChromaticHexColor(safeTextColor)) {
+        declarations.push(`color:${safeTextColor} !important`);
+      } else {
+        declarations.push(`color:${adaptedFill.text} !important`);
+      }
+    } else if (safeTextColor && !isLinkColor) {
       declarations.push(`color:${safeTextColor} !important`);
-    }
-    if (safeBgColor) {
-      declarations.push(`background:${safeBgColor} !important`);
+    } else if (isBold) {
+      declarations.push(`color:var(--sheet-text-bold) !important`);
     }
   }
 
