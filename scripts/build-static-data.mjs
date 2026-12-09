@@ -779,6 +779,11 @@ function buildStaticSnapshot(snapshot) {
       missingAniListCount += 1;
     }
 
+    const bestTorrents = torrents.filter((torrent) => torrent.isBest === true);
+    const altTorrents = torrents.filter((torrent) => torrent.isBest !== true);
+    const bestReleases = uniqueReleaseSummaries(bestTorrents);
+    const altReleases = uniqueReleaseSummaries(altTorrents);
+
     const catalogItem = {
       alId: entry.alID,
       recordId: entry.id,
@@ -786,8 +791,11 @@ function buildStaticSnapshot(snapshot) {
       excerpt: summarizeNotes(entry.notes ?? ""),
       incomplete: entry.incomplete === true,
       sourceUpdatedAt: entry.updated,
-      bestGroups: uniqueReleaseGroups(torrents.filter((torrent) => torrent.isBest)),
-      altGroups: uniqueReleaseGroups(torrents.filter((torrent) => !torrent.isBest)),
+      bestGroups: uniqueReleaseGroups(bestTorrents),
+      altGroups: uniqueReleaseGroups(altTorrents),
+      bestReleases,
+      altReleases,
+      hasDualAudio: torrents.some((torrent) => torrent.dualAudio === true),
       titles: buildTitles(entry.alID, media),
       coverImage: {
         extraLarge: media?.coverImage?.extraLarge ?? null,
@@ -1703,6 +1711,36 @@ function buildSearchText(entry, media) {
 
 function uniqueReleaseGroups(torrents) {
   return [...new Set(sortTorrentsLikeUpstream(torrents).map((torrent) => torrent?.releaseGroup ?? "").filter(Boolean))].slice(0, 2);
+}
+
+function uniqueReleaseSummaries(torrents) {
+  const seen = new Set();
+  const nonDual = [];
+  const dual = [];
+
+  for (const torrent of sortTorrentsLikeUpstream(torrents)) {
+    const group = String(torrent?.releaseGroup ?? "").trim();
+    if (!group) {
+      continue;
+    }
+    const dualAudio = torrent?.dualAudio === true;
+    const key = `${group.toLowerCase()}::${dualAudio ? "1" : "0"}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const summary = { group, dualAudio };
+    if (dualAudio) {
+      dual.push(summary);
+    } else {
+      nonDual.push(summary);
+    }
+  }
+
+  if (nonDual.length > 0 && dual.length > 0) {
+    return [nonDual[0], dual[0]];
+  }
+  return [...nonDual, ...dual].slice(0, 2);
 }
 
 function compareTorrentRows(left, right) {

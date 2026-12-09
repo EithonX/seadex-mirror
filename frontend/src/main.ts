@@ -81,6 +81,7 @@ type CatalogState = {
   format: string;
   season: string;
   year: string;
+  dualAudio: boolean;
   sort: CatalogSort;
   order: CatalogSortOrder;
   limit: number;
@@ -320,6 +321,7 @@ async function renderCurrentRoute() {
 
   const route = parseRoute(window.location.pathname);
   currentRouteKind = route.kind;
+  document.body.classList.toggle("is-index-page", route.kind === "index");
   updateHeaderNavState(route.kind);
 
   try {
@@ -498,6 +500,13 @@ async function renderCatalog(navId: number) {
                       .join("")}
                   </select>
                 </label>
+                <label class="control-select">
+                  <span>Audio</span>
+                  <select id="catalog-audio">
+                    <option value="">All audio</option>
+                    <option value="dual"${state.dualAudio ? " selected" : ""}>Dual Audio</option>
+                  </select>
+                </label>
               </div>
               <div class="catalog-toolbar__group">
                 <label class="control-select">
@@ -571,6 +580,7 @@ async function renderCatalog(navId: number) {
   const formatSelect = query<HTMLSelectElement>("#catalog-format");
   const seasonSelect = query<HTMLSelectElement>("#catalog-season");
   const yearSelect = query<HTMLSelectElement>("#catalog-year");
+  const audioSelect = query<HTMLSelectElement>("#catalog-audio");
   const sortSelect = query<HTMLSelectElement>("#catalog-sort");
   const limitSelect = query<HTMLSelectElement>("#catalog-limit");
   const body = query<HTMLTableSectionElement>("#catalog-body");
@@ -590,14 +600,15 @@ async function renderCatalog(navId: number) {
     state.format = formatSelect.value;
     state.season = seasonSelect.value;
     state.year = yearSelect.value;
+    state.dualAudio = audioSelect.value === "dual";
     state.limit = Number.parseInt(limitSelect.value, 10) || DEFAULT_PAGE_SIZE;
 
-    const activeCount =
-      (state.search ? 1 : 0) + (state.format ? 1 : 0) + (state.season ? 1 : 0) + (state.year ? 1 : 0);
+    const drawerFilterCount =
+      (state.format ? 1 : 0) + (state.season ? 1 : 0) + (state.year ? 1 : 0) + (state.dualAudio ? 1 : 0);
     const badge = document.getElementById("mobile-filter-badge");
     if (badge) {
-      if (activeCount > 0) {
-        badge.textContent = String(activeCount);
+      if (drawerFilterCount > 0) {
+        badge.textContent = String(drawerFilterCount);
         badge.hidden = false;
       } else {
         badge.hidden = true;
@@ -608,6 +619,7 @@ async function renderCatalog(navId: number) {
     currentPayload = filterCatalogItems(filteredItems, {
       search: state.search,
       format: state.format,
+      dualAudio: state.dualAudio,
       sort: state.sort,
       order: state.order,
       limit: state.limit,
@@ -618,12 +630,13 @@ async function renderCatalog(navId: number) {
     updateSortHeaders(state);
     updateActiveFilterChips(state);
 
-    const totalPages = Math.max(1, Math.ceil(currentPayload.pagination.total / state.limit));
-    const currentPage = currentPayload.pagination.total === 0 ? 0 : Math.floor(state.offset / state.limit) + 1;
+    const total = currentPayload.pagination.total;
+    const totalPages = Math.max(1, Math.ceil(total / state.limit));
+    const currentPage = total === 0 ? 0 : Math.floor(state.offset / state.limit) + 1;
     const useMobileLayout = compactLayoutMedia.matches;
 
     if (currentPayload.items.length === 0) {
-      const hasActiveFilters = Boolean(state.search || state.format || state.season || state.year);
+      const hasActiveFilters = Boolean(state.search || state.format || state.season || state.year || state.dualAudio);
       const emptyStateHtml = renderCatalogEmptyState(hasActiveFilters);
       if (useMobileLayout) {
         body.innerHTML = "";
@@ -637,7 +650,7 @@ async function renderCatalog(navId: number) {
         mobileList.innerHTML = "";
       }
       wireCatalogEmptyClear();
-      summary.textContent = "0 row(s) loaded.";
+      summary.textContent = "0 entries";
       indicator.textContent = "Page 0 of 0";
       firstButton.disabled = true;
       prevButton.disabled = true;
@@ -653,7 +666,9 @@ async function renderCatalog(navId: number) {
       body.innerHTML = currentPayload.items.map(renderCatalogRow).join("");
       mobileList.innerHTML = "";
     }
-    summary.textContent = `${currentPayload.items.length} row(s) loaded.`;
+    const rangeStart = state.offset + 1;
+    const rangeEnd = state.offset + currentPayload.items.length;
+    summary.textContent = `${rangeStart.toLocaleString()}–${rangeEnd.toLocaleString()} of ${total.toLocaleString()}`;
     indicator.textContent = `Page ${currentPage} of ${totalPages}`;
 
     firstButton.disabled = currentPage <= 1;
@@ -673,10 +688,12 @@ async function renderCatalog(navId: number) {
       formatSelect.value = "";
       seasonSelect.value = "";
       yearSelect.value = "";
+      audioSelect.value = "";
       searchInput.dispatchEvent(new Event("input"));
       formatSelect.dispatchEvent(new Event("change"));
       seasonSelect.dispatchEvent(new Event("change"));
       yearSelect.dispatchEvent(new Event("change"));
+      audioSelect.dispatchEvent(new Event("change"));
       applySort("updated", "desc");
     });
   }
@@ -706,6 +723,7 @@ async function renderCatalog(navId: number) {
   formatSelect.addEventListener("change", resetAndRender);
   seasonSelect.addEventListener("change", resetAndRender);
   yearSelect.addEventListener("change", resetAndRender);
+  audioSelect.addEventListener("change", resetAndRender);
   sortSelect.addEventListener("change", () => {
     if (syncingSortSelect) {
       return;
@@ -730,6 +748,7 @@ async function renderCatalog(navId: number) {
     formatSelect,
     seasonSelect,
     yearSelect,
+    audioSelect,
     resetSort: () => applySort("updated", "desc"),
   });
 
@@ -1506,11 +1525,13 @@ function readCatalogStateFromUrl(): CatalogState {
   const sort = normalizeCatalogSort(params.get("sort"));
   const order = normalizeCatalogSortOrder(params.get("order"), sort);
 
+  const dualParam = params.get("dual")?.trim().toLowerCase() ?? "";
   return {
     search: params.get("q")?.trim() ?? "",
     format: params.get("format")?.trim().toUpperCase() ?? "",
     season: params.get("season")?.trim().toUpperCase() ?? "",
     year: params.get("year")?.trim() ?? "",
+    dualAudio: dualParam === "1" || dualParam === "true",
     sort,
     order,
     limit,
@@ -1531,6 +1552,9 @@ function syncCatalogStateToUrl(state: CatalogState) {
   }
   if (state.year) {
     params.set("year", state.year);
+  }
+  if (state.dualAudio) {
+    params.set("dual", "1");
   }
   if (state.sort !== "updated") {
     params.set("sort", state.sort);
@@ -1659,6 +1683,7 @@ type CatalogFilterControls = {
   formatSelect: HTMLSelectElement;
   seasonSelect: HTMLSelectElement;
   yearSelect: HTMLSelectElement;
+  audioSelect: HTMLSelectElement;
   resetSort: () => void;
 };
 
@@ -1687,7 +1712,11 @@ function catalogSortChipLabel(state: CatalogState) {
 
 function catalogActiveSummary(state: CatalogState) {
   const filterCount =
-    (state.search ? 1 : 0) + (state.format ? 1 : 0) + (state.season ? 1 : 0) + (state.year ? 1 : 0);
+    (state.search ? 1 : 0) +
+    (state.format ? 1 : 0) +
+    (state.season ? 1 : 0) +
+    (state.year ? 1 : 0) +
+    (state.dualAudio ? 1 : 0);
   const hasOnlySearchFilter = filterCount === 1 && Boolean(state.search);
   const hasViewState = state.sort !== "updated" || state.order !== "desc";
   const summary: string[] = [];
@@ -1730,6 +1759,9 @@ function updateActiveFilterChips(state: CatalogState) {
   if (state.year) {
     const label = yearSelect ? readSelectLabel(yearSelect, state.year) : state.year;
     chips.push(renderFilterChip("year", "Year", label, `Remove year filter: ${label}`));
+  }
+  if (state.dualAudio) {
+    chips.push(renderFilterChip("dual", "Audio", "Dual Audio", "Remove dual audio filter"));
   }
   if (state.sort !== "updated" || state.order !== "desc") {
     const label = catalogSortChipLabel(state);
@@ -1785,6 +1817,7 @@ function wireActiveFilterChips(controls: CatalogFilterControls) {
       clearSelect(controls.formatSelect);
       clearSelect(controls.seasonSelect);
       clearSelect(controls.yearSelect);
+      clearSelect(controls.audioSelect);
       controls.resetSort();
       return;
     }
@@ -1806,6 +1839,9 @@ function wireActiveFilterChips(controls: CatalogFilterControls) {
         break;
       case "year":
         clearSelect(controls.yearSelect);
+        break;
+      case "dual":
+        clearSelect(controls.audioSelect);
         break;
       case "view":
         controls.resetSort();

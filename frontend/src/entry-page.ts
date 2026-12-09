@@ -10,13 +10,9 @@ import {
 } from "./format";
 import { escapeHtml, safeExternalUrl } from "./html";
 import {
-  renderActivityIcon,
   renderArrowLeftIcon,
-  renderCalendarIcon,
-  renderCalendarPlusIcon,
-  renderCalendarUpIcon,
   renderCircleAlertIcon,
-  renderFormatIcon,
+  renderExternalIcon,
   renderPrivateTrackerIcon,
   renderRefreshCwIcon,
   renderSearchXIcon,
@@ -54,6 +50,7 @@ type TorrentAction = {
 export function renderEntryContent(payload: EntryPayload): string {
   const entry = payload.entry;
   const posterUrl = safeExternalUrl(entry.coverImage.extraLarge);
+  const notesText = entry.notes?.trim() ?? "";
 
   return `
       ${
@@ -87,7 +84,7 @@ export function renderEntryContent(payload: EntryPayload): string {
                 entry.genres && entry.genres.length > 0
                   ? `
                   <div class="entry-genres">
-                    ${entry.genres.slice(0, 4).map(g => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
+                    ${entry.genres.slice(0, 4).map((g) => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
                   </div>
                 `
                   : ""
@@ -95,35 +92,11 @@ export function renderEntryContent(payload: EntryPayload): string {
             </div>
           </section>
 
-          <div class="entry-meta-wrap">
-            <div class="entry-meta-row">
-              <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season)) + " " : ""}${entry.seasonYear ?? entry.startYear ?? "Unknown"}</span>
-              <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
-            </div>
-            <div class="entry-meta-row">
-              <span title="Average Score">${renderStarIcon()} ${entry.averageScore ? `${entry.averageScore}%` : "No score"}</span>
-              <span title="Status">${entry.status ? escapeHtml(capitalize(entry.status.toLowerCase())) : "Unknown"} ${renderActivityIcon()}</span>
-            </div>
-            <div class="entry-meta-row">
-              <span title="Created on">${renderCalendarPlusIcon()} ${formatDate(entry.sourceCreatedAt)}</span>
-              <span title="Updated on">${formatDate(entry.sourceUpdatedAt)} ${renderCalendarUpIcon()}</span>
-            </div>
-          </div>
+          ${renderEntryMeta(entry)}
+
+          ${renderSourceLinksBar(payload.source.originalEntryUrl, entry.alId)}
 
           ${entry.comparisonLinks.length ? renderComparisonsSection(entry.comparisonLinks) : ""}
-
-          <hr class="section-rule" />
-
-          <section class="sidebar-section">
-            <h3>Links</h3>
-            <div class="sidebar-stack sidebar-stack--links">
-              ${renderExternalSiteLink(payload.source.originalEntryUrl, "/favicon.png", "SeaDex")}
-              <a class="comparison-link comparison-link--secondary" href="https://anilist.co/anime/${entry.alId}" target="_blank" rel="noreferrer">
-                <img src="/anilist.svg" alt="AniList" />
-                <span>AniList</span>
-              </a>
-            </div>
-          </section>
         </aside>
 
         <section class="entry-main">
@@ -149,12 +122,16 @@ export function renderEntryContent(payload: EntryPayload): string {
             </div>
           </section>
 
-          <hr class="section-divider" />
-
-          <section class="content-section">
-            <h2>Notes</h2>
-            <div class="entry-notes">${escapeHtml(entry.notes || "No notes were included for this entry.")}</div>
-          </section>
+          ${
+            notesText
+              ? `
+                <section class="content-section">
+                  <h2>Notes</h2>
+                  <div class="entry-notes">${escapeHtml(notesText)}</div>
+                </section>
+              `
+              : ""
+          }
 
           ${renderRelationsSection(entry.relations)}
         </section>
@@ -162,23 +139,74 @@ export function renderEntryContent(payload: EntryPayload): string {
   `;
 }
 
+function renderEntryMeta(entry: EntryPayload["entry"]): string {
+  const facts: string[] = [];
+
+  const year = entry.seasonYear ?? entry.startYear;
+  if (entry.season && year) {
+    facts.push(`<span>${escapeHtml(`${capitalize(entry.season.toLowerCase())} ${year}`)}</span>`);
+  } else if (year) {
+    facts.push(`<span>${year}</span>`);
+  }
+
+  facts.push(`<span>${escapeHtml(formatSeriesLabel(entry))}</span>`);
+
+  if (entry.status) {
+    facts.push(`<span>${escapeHtml(capitalize(entry.status.toLowerCase().replaceAll("_", " ")))}</span>`);
+  }
+
+  if (entry.averageScore) {
+    facts.push(`<span class="entry-meta__score">${renderStarIcon()}<span>${entry.averageScore}%</span></span>`);
+  }
+
+  const updatedLabel = entry.sourceUpdatedAt ? formatDate(entry.sourceUpdatedAt) : null;
+  const createdLabel = entry.sourceCreatedAt ? formatDate(entry.sourceCreatedAt) : null;
+  const dates: string[] = [];
+
+  if (updatedLabel && updatedLabel !== "Unknown") {
+    dates.push(`<span>Updated ${escapeHtml(updatedLabel)}</span>`);
+  }
+  if (createdLabel && createdLabel !== "Unknown" && createdLabel !== updatedLabel) {
+    dates.push(`<span>Added ${escapeHtml(createdLabel)}</span>`);
+  }
+
+  return `
+    <section class="entry-meta" aria-label="Entry details">
+      <div class="entry-meta__facts">${facts.join("")}</div>
+      ${dates.length > 0 ? `<div class="entry-meta__dates">${dates.join("")}</div>` : ""}
+    </section>
+  `;
+}
+
+function renderSourceLinksBar(originalEntryUrl: string, alId: number): string {
+  const upstreamUrl = safeExternalUrl(originalEntryUrl);
+  const items: string[] = [];
+
+  if (upstreamUrl) {
+    items.push(`
+      <a class="entry-source-bar__item" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">
+        <img src="/favicon.png" alt="" />
+        <span>SeaDex</span>
+        <span class="entry-source-bar__arrow" aria-hidden="true">${renderExternalIcon()}</span>
+      </a>
+    `);
+  }
+
+  items.push(`
+    <a class="entry-source-bar__item" href="https://anilist.co/anime/${alId}" target="_blank" rel="noreferrer">
+      <img src="/anilist.svg" alt="" />
+      <span>AniList</span>
+      <span class="entry-source-bar__arrow" aria-hidden="true">${renderExternalIcon()}</span>
+    </a>
+  `);
+
+  return `<nav class="entry-source-bar" aria-label="External links">${items.join("")}</nav>`;
+}
+
 export function renderEntryLoading(): string {
   const skeletonBlock = (extraClass: string) => `<div class="skeleton-block ${extraClass}"></div>`;
-  const metaRows = [0, 1, 2]
-    .map(
-      () => `
-        <div class="entry-skeleton__meta-row">
-          ${skeletonBlock("skeleton-line skeleton-line--meta")}
-          ${skeletonBlock("skeleton-line skeleton-line--meta")}
-        </div>
-      `,
-    )
-    .join("");
   const chips = [0, 1, 2]
     .map(() => skeletonBlock("skeleton-chip"))
-    .join("");
-  const links = [0, 1]
-    .map(() => skeletonBlock("skeleton-link"))
     .join("");
   const torrentCards = [0, 1, 2, 3]
     .map(
@@ -206,8 +234,11 @@ export function renderEntryLoading(): string {
             ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
           </div>
           <div class="entry-skeleton__chips">${chips}</div>
-          <div class="entry-skeleton__meta">${metaRows}</div>
-          <div class="entry-skeleton__links">${links}</div>
+          <div class="entry-skeleton__meta">
+            ${skeletonBlock("skeleton-line skeleton-line--meta")}
+            ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
+          </div>
+          ${skeletonBlock("skeleton-link")}
         </aside>
         <section class="entry-main entry-skeleton__main">
           ${skeletonBlock("skeleton-line skeleton-heading")}
@@ -221,21 +252,31 @@ export function renderEntryLoading(): string {
 }
 
 function renderComparisonsSection(links: string[]) {
+  const validLinks = links
+    .map((link) => safeExternalUrl(link))
+    .filter((link): link is string => Boolean(link));
+
+  if (validLinks.length === 0) {
+    return "";
+  }
+
   return `
-    <hr class="section-rule" />
     <section class="sidebar-section">
       <h3>Comparisons</h3>
-      <div class="sidebar-stack">
-        ${links
-          .map((link) => safeExternalUrl(link))
-          .filter((link): link is string => Boolean(link))
-          .map(
-            (link) => `
-              <a class="comparison-link" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">
-                <span class="comparison-link__label">${escapeHtml(trimDisplayUrl(link))}</span>
+      <div class="comparison-list">
+        ${validLinks
+          .map((link) => {
+            const parts = formatComparisonDisplay(link);
+            return `
+              <a class="comparison-row" href="${escapeHtml(link)}" target="_blank" rel="noreferrer" title="${escapeHtml(link)}">
+                <span class="comparison-row__text">
+                  <span class="comparison-row__host">${escapeHtml(parts.host)}</span>
+                  ${parts.path ? `<span class="comparison-row__path">${escapeHtml(parts.path)}</span>` : ""}
+                </span>
+                <span class="comparison-row__icon" aria-hidden="true">${renderExternalIcon()}</span>
               </a>
-            `,
-          )
+            `;
+          })
           .join("")}
       </div>
     </section>
@@ -541,26 +582,12 @@ function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
   }
 
   return `
-    <hr class="section-divider" />
-    <section class="content-section">
+    <section class="content-section content-section--relations">
       <h2>Relations</h2>
       <div class="relation-list">
         ${relationCards}
       </div>
     </section>
-  `;
-}
-
-function renderExternalSiteLink(urlValue: string, iconSrc: string, label: string) {
-  const url = safeExternalUrl(urlValue);
-  if (!url) {
-    return "";
-  }
-  return `
-    <a class="comparison-link comparison-link--secondary" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">
-      <img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(label)}" />
-      <span>${escapeHtml(label)}</span>
-    </a>
   `;
 }
 
@@ -620,8 +647,15 @@ function renderTrackerLabel(url: string) {
   return "Public";
 }
 
-function trimDisplayUrl(url: string) {
-  return url.replace(/^https?:\/\//, "");
+function formatComparisonDisplay(rawUrl: string): { host: string; path: string } {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, "");
+    const path = `${parsed.pathname}${parsed.search}`.replace(/^\/+/, "").replace(/\/+$/, "");
+    return { host, path };
+  } catch {
+    return { host: rawUrl.replace(/^https?:\/\//, ""), path: "" };
+  }
 }
 
 export function renderEntryNotFound(alId: number) {

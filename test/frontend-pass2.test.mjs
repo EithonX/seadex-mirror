@@ -60,3 +60,32 @@ test("icons.ts consolidates entry/catalog SVGs and drops unused exports", async 
   }
   assert.doesNotMatch(icons, /renderPlusCircledIcon|renderLogInIcon/u);
 });
+
+test("catalog combines redundant mobile dual badges, keeps ALT neutral, and aligns stacked rows", async () => {
+  const catalogPage = await repoFile("frontend/src/catalog-page.ts");
+  const styles = await repoFile("frontend/src/styles.css");
+
+  assert.match(catalogPage, /class="dual-tag"/u);
+  assert.match(catalogPage, /catalog-mobile-item__dual/u);
+  assert.match(catalogPage, /catalog-mobile-item__groups--stacked/u);
+  assert.match(catalogPage, /catalog-mobile-item__groups--inline/u);
+  assert.match(catalogPage, /catalog-mobile-item__groups--single/u);
+  assert.match(styles, /\.catalog-mobile-item__group-label--alt \{\n\s+color: var\(--muted\);/u);
+  assert.match(styles, /\.catalog-mobile-item__groups--stacked \{\n\s+display: grid;/u);
+  assert.match(styles, /body\.is-index-page \.header-search \{\n\s+display: none;/u);
+});
+
+test("audio filter uses the same control-select pattern as other catalog filters and entry page omits empty notes", async () => {
+  const mainTs = await repoFile("frontend/src/main.ts");
+  const entryPage = await repoFile("frontend/src/entry-page.ts");
+  const styles = await repoFile("frontend/src/styles.css");
+
+  assert.match(mainTs, /<select id="catalog-audio">/u);
+  assert.doesNotMatch(mainTs, /catalog-dual-toggle/u);
+  assert.doesNotMatch(styles, /\.dual-toggle/u);
+  assert.match(entryPage, /<section class="entry-meta"/u);
+  assert.match(entryPage, /<nav class="entry-source-bar"/u);
+  assert.doesNotMatch(entryPage, /<dl class="entry-stats">/u);
+  assert.match(entryPage, /class="comparison-list"/u);
+  assert.doesNotMatch(entryPage, /No notes were included/u);
+});

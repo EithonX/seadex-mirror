@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,24 +11,24 @@ import ExcelJS from "exceljs";
 const PROJECT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const FIXED_TIME = "2026-08-15 00:00:00.000Z";
 
-function torrent(id) {
+function torrent(id, { dualAudio = false, isBest = true, releaseGroup = `Group-${id}` } = {}) {
   return {
     id,
-    releaseGroup: `Group-${id}`,
+    releaseGroup,
     tracker: "Nyaa",
     url: `https://example.test/${id}`,
     groupedUrl: "",
     infoHash: `hash-${id}`,
-    dualAudio: false,
-    isBest: true,
+    dualAudio,
+    isBest,
     tags: [],
     files: [],
     updated: FIXED_TIME,
   };
 }
 
-function entry(alID, torrentId) {
-  const expandedTorrent = torrent(torrentId);
+function entry(alID, torrentId, options = {}) {
+  const expandedTorrent = torrent(torrentId, options);
   return {
     id: `entry-${alID}`,
     alID,
@@ -73,7 +73,7 @@ async function startFixtureServer() {
   const state = {
     aniListForbidden: false,
     aniListAbsentIds: new Set(),
-    entries: [entry(1, "torrent-1"), entry(2, "torrent-2")],
+    entries: [entry(1, "torrent-1"), entry(2, "torrent-2", { dualAudio: true })],
   };
   const counters = {
     listIds: 0,
@@ -260,6 +260,13 @@ test("unchanged build confirms lightweight guards and skips the full SeaDex craw
   assert.ok(fixture.counters.fullEntryPages > 0, "first build must perform a full SeaDex crawl");
   assert.equal(fixture.counters.aniList, 1);
   await assert.rejects(access(join(outputDir, "sheet.json")), "dead sheet.json must not be emitted");
+  const builtCatalog = JSON.parse(await readFile(join(outputDir, "catalog.json"), "utf8"));
+  const firstEntry = builtCatalog.items.find((item) => item.alId === 1);
+  const secondEntry = builtCatalog.items.find((item) => item.alId === 2);
+  assert.equal(firstEntry?.hasDualAudio, false);
+  assert.deepEqual(firstEntry?.bestReleases, [{ group: "Group-torrent-1", dualAudio: false }]);
+  assert.equal(secondEntry?.hasDualAudio, true);
+  assert.deepEqual(secondEntry?.bestReleases, [{ group: "Group-torrent-2", dualAudio: true }]);
 
   fixture.resetCounters();
   const second = await runBuilder(args);

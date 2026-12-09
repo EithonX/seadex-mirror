@@ -57,6 +57,11 @@ export type MirrorStatus = {
   };
 };
 
+export type CatalogReleaseSummary = {
+  group: string;
+  dualAudio: boolean;
+};
+
 export type CatalogItem = {
   alId: number;
   recordId: string;
@@ -66,6 +71,9 @@ export type CatalogItem = {
   sourceUpdatedAt: string;
   bestGroups: string[];
   altGroups: string[];
+  bestReleases?: CatalogReleaseSummary[];
+  altReleases?: CatalogReleaseSummary[];
+  hasDualAudio?: boolean;
   titles: {
     userPreferred: string | null;
     english: string | null;
@@ -99,6 +107,7 @@ export type CatalogPayload = {
   filters: {
     search: string;
     format: string | null;
+    dualAudio: boolean;
     sort: CatalogSort;
     order: CatalogSortOrder;
     limit: number;
@@ -294,11 +303,22 @@ export type CatalogSort = "updated" | "title" | "format" | "year" | "episodes" |
 
 export type CatalogSortOrder = "asc" | "desc";
 
+export function itemHasDualAudio(item: CatalogItem): boolean {
+  if (typeof item.hasDualAudio === "boolean") {
+    return item.hasDualAudio;
+  }
+  return Boolean(
+    item.bestReleases?.some((release) => release.dualAudio) ||
+      item.altReleases?.some((release) => release.dualAudio),
+  );
+}
+
 export function filterCatalogItems(
   items: CatalogIndexItem[],
   input: {
     search?: string | null;
     format?: string | null;
+    dualAudio?: boolean | null;
     sort?: string | null;
     order?: string | null;
     limit?: number | null;
@@ -307,12 +327,16 @@ export function filterCatalogItems(
 ): CatalogPayload {
   const search = (input.search ?? "").trim();
   const format = normalizeFormat(input.format ?? "");
+  const dualAudio = input.dualAudio === true;
   const sort = normalizeCatalogSort(input.sort ?? "updated");
   const order = normalizeCatalogSortOrder(input.order, sort);
   const limit = clampInt(input.limit, 24, 1, 100);
   const offset = clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
   const compiledSearch = compileCatalogSearchQuery(search);
-  const candidates = format ? items.filter((item) => (item.format ?? "").toUpperCase() === format) : items;
+  let candidates = format ? items.filter((item) => (item.format ?? "").toUpperCase() === format) : items;
+  if (dualAudio) {
+    candidates = candidates.filter(itemHasDualAudio);
+  }
 
   let sorted: CatalogIndexItem[];
   if (compiledSearch) {
@@ -343,6 +367,7 @@ export function filterCatalogItems(
     filters: {
       search,
       format,
+      dualAudio,
       sort,
       order,
       limit,
