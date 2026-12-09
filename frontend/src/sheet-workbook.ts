@@ -886,9 +886,8 @@ function renderSheetWorkbookStyleDeclaration(style: SheetWorkbookCellStyle, isDa
 
   if (isDark) {
     if (hasBg && safeBgColor) {
-      declarations.push(`background:${safeBgColor} !important`);
-      declarations.push(`color:#ffffff !important`);
-      declarations.push(`text-shadow:0 0 2px rgba(0,0,0,0.8), 0 1px 3px rgba(0,0,0,0.6)`);
+      declarations.push(`background:color-mix(in srgb, ${safeBgColor} 28%, var(--sheet-surface)) !important`);
+      declarations.push(`color:var(--sheet-text) !important`);
     } else if (isWhiteBg) {
       declarations.push(`background:transparent !important`);
       declarations.push(`color:var(--sheet-text) !important`);

@@ -41,7 +41,7 @@ function renderHeader(context: PageContext) {
           </nav>
         </div>
 
-        <button id="global-search-trigger" class="header-search" type="button" aria-haspopup="dialog" aria-controls="search-dialog" aria-expanded="false">
+        <button id="global-search-trigger" class="header-search" type="button" data-shortcut="Ctrl K" aria-haspopup="dialog" aria-controls="search-dialog" aria-expanded="false">
           ${renderSearchIcon()}
           <span>Search anime...</span>
         </button>

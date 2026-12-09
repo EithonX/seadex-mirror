@@ -1,7 +1,7 @@
 import type { CatalogIndexItem, CatalogItem } from "../../shared/mirror";
 import { capitalize, formatCatalogFormat, formatDate } from "./format";
 import { escapeHtml, safeExternalUrl } from "./html";
-import { renderDotsIcon } from "./icons";
+import { renderDotsIcon, renderSearchXIcon } from "./icons";
 
 export function renderCatalogSkeleton(): string {
   const desktopRows = Array.from({ length: 8 })
@@ -83,7 +83,7 @@ export function renderCatalogEmptyState(hasActiveFilters: boolean): string {
   return `
     <div class="catalog-empty__panel" role="status">
       <div class="catalog-empty__icon" aria-hidden="true">
-        <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        ${renderSearchXIcon(40)}
       </div>
       <h3 class="catalog-empty__title">No matching entries</h3>
       <p class="catalog-empty__text">${suggestion}</p>
@@ -120,12 +120,12 @@ export function renderCatalogRow(item: CatalogItem) {
   const menuId = `row-menu-${item.alId}`;
 
   return `
-    <tr class="catalog-row" data-entry-link="/${item.alId}" data-entry-id="${item.alId}" tabindex="0">
+    <tr class="catalog-row" data-entry-link="/${item.alId}" data-entry-id="${item.alId}">
       <td>
         <div class="catalog-title">
           ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" class="catalog-title__poster" alt="" loading="lazy" />` : `<div class="catalog-title__poster catalog-title__poster--fallback"></div>`}
           <div class="catalog-title__text-group">
-            <span class="catalog-title__text">${escapeHtml(item.titles.display)}</span>
+            <a href="/${item.alId}" class="catalog-title__text catalog-title__link">${escapeHtml(item.titles.display)}</a>
             ${item.incomplete ? `<span class="pill pill--warn">Incomplete</span>` : ""}
           </div>
         </div>
@@ -159,13 +159,13 @@ export function renderCatalogMobileCard(item: CatalogItem) {
   const menuId = `mobile-row-menu-${item.alId}`;
 
   return `
-    <article class="catalog-mobile-item" data-entry-link="/${item.alId}" data-entry-id="${item.alId}" tabindex="0">
+    <article class="catalog-mobile-item" data-entry-link="/${item.alId}" data-entry-id="${item.alId}">
       <div class="catalog-mobile-item__poster">
         ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" alt="" loading="lazy" />` : `<div class="catalog-mobile-item__poster-fallback"></div>`}
       </div>
       
       <div class="catalog-mobile-item__title">
-        <span>${escapeHtml(item.titles.display)}</span>
+        <a href="/${item.alId}" class="catalog-mobile-item__link">${escapeHtml(item.titles.display)}</a>
         ${item.incomplete ? `<span class="pill pill--warn">Incomplete</span>` : ""}
       </div>
       

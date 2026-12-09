@@ -45,6 +45,7 @@ import {
   renderGithubIcon,
   renderMixerIcon,
   renderSearchIcon,
+  renderSmallCloseIcon,
 } from "./icons";
 import {
   defaultSortOrder,
@@ -233,6 +234,7 @@ function hydrateAboutStats(status: MirrorStatus) {
 
 function wireShellOnce() {
   wireThemeToggle();
+  syncSearchShortcutHint();
   closeSearchDialogRef = wireSearchDialog();
 
   document.addEventListener("click", (event) => {
@@ -1574,7 +1576,7 @@ function renderFilterChip(kind: string, prefix: string, value: string, removeLab
     <span class="catalog-chip" data-chip="${escapeHtml(kind)}">
       <span class="catalog-chip__text"><span class="catalog-chip__prefix">${escapeHtml(prefix)}:</span> ${escapeHtml(value)}</span>
       <button type="button" class="catalog-chip__remove" data-chip-remove="${escapeHtml(kind)}" aria-label="${escapeHtml(removeLabel)}">
-        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        ${renderSmallCloseIcon()}
       </button>
     </span>
   `;
@@ -1953,6 +1955,15 @@ function setDocumentMeta(title: string) {
   document.title = title;
 }
 
+function syncSearchShortcutHint() {
+  const trigger = document.querySelector<HTMLButtonElement>("#global-search-trigger");
+  if (!trigger) {
+    return;
+  }
+  const platform = navigator.platform || navigator.userAgent || "";
+  trigger.dataset.shortcut = /Mac|iPhone|iPad|iPod/i.test(platform) ? "⌘K" : "Ctrl K";
+}
+
 function initializeCustomDropdowns() {
   const selects = document.querySelectorAll<HTMLSelectElement>(
     ".catalog-toolbar select:not(.custom-select-initialized)",
@@ -1964,6 +1975,7 @@ function initializeCustomDropdowns() {
     const parent = select.parentElement;
     if (!parent) return;
 
+    const baseId = select.id || `custom-select-${Math.random().toString(36).slice(2, 8)}`;
     const isDashed = parent.classList.contains("control-select--dashed") || parent.classList.contains("sheet-pill-select--dashed");
     const labelSpan = parent.querySelector("span");
     const labelText = labelSpan ? labelSpan.textContent || "" : "";
@@ -1977,14 +1989,16 @@ function initializeCustomDropdowns() {
     if (isDashed) {
       wrapper.classList.add("custom-select--dashed");
     }
-    wrapper.setAttribute("data-for", select.id);
+    wrapper.setAttribute("data-for", baseId);
 
     parent.parentNode?.insertBefore(wrapper, parent);
     wrapper.appendChild(select);
     select.style.display = "none";
 
+    const labelId = `${baseId}-label`;
     if (labelText) {
       const label = document.createElement("span");
+      label.id = labelId;
       label.className = "custom-select__label";
       label.textContent = labelText;
       wrapper.appendChild(label);
@@ -1996,22 +2010,40 @@ function initializeCustomDropdowns() {
     trigger.setAttribute("aria-haspopup", "listbox");
     trigger.setAttribute("aria-expanded", "false");
 
+    const triggerTextId = `${baseId}-value`;
     let triggerContentHtml = "";
     if (iconHtml) {
       triggerContentHtml += iconHtml;
       wrapper.classList.add("custom-select--has-icon");
     }
 
-    triggerContentHtml += `<span class="custom-select__trigger-text"></span>`;
+    triggerContentHtml += `<span id="${escapeHtml(triggerTextId)}" class="custom-select__trigger-text"></span>`;
     triggerContentHtml += `<span class="custom-select__arrow"></span>`;
     trigger.innerHTML = triggerContentHtml;
+    if (labelText) {
+      trigger.setAttribute("aria-labelledby", `${labelId} ${triggerTextId}`);
+    }
     wrapper.appendChild(trigger);
 
     const dropdown = document.createElement("div");
     dropdown.className = "custom-select__dropdown";
     dropdown.setAttribute("role", "listbox");
+    if (labelText) {
+      dropdown.setAttribute("aria-labelledby", labelId);
+    }
     dropdown.setAttribute("hidden", "");
     wrapper.appendChild(dropdown);
+
+    const setFocusedOption = (optionsArray: HTMLDivElement[], target: HTMLDivElement | undefined) => {
+      optionsArray.forEach((o) => o.classList.remove("is-focused"));
+      if (target) {
+        target.classList.add("is-focused");
+        target.scrollIntoView({ block: "nearest" });
+        trigger.setAttribute("aria-activedescendant", target.id);
+      } else {
+        trigger.removeAttribute("aria-activedescendant");
+      }
+    };
 
     const syncOptions = () => {
       dropdown.innerHTML = "";
@@ -2024,6 +2056,7 @@ function initializeCustomDropdowns() {
       for (let i = 0; i < options.length; i++) {
         const opt = options[i];
         const optionEl = document.createElement("div");
+        optionEl.id = `${baseId}-opt-${i}`;
         optionEl.className = "custom-select__option";
         optionEl.setAttribute("data-value", opt.value);
         optionEl.setAttribute("role", "option");
@@ -2031,11 +2064,13 @@ function initializeCustomDropdowns() {
         if (opt.selected) {
           optionEl.classList.add("is-selected");
           optionEl.setAttribute("aria-selected", "true");
+        } else {
+          optionEl.setAttribute("aria-selected", "false");
         }
 
         optionEl.innerHTML = `
           <span>${escapeHtml(opt.text)}</span>
-          <svg class="custom-select__check" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <svg class="custom-select__check" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="10 3 4.5 8.5 2 6"></polyline>
           </svg>
         `;
@@ -2063,23 +2098,28 @@ function initializeCustomDropdowns() {
     const openDropdown = () => {
       closeAllCustomDropdowns(wrapper);
 
+      const rect = wrapper.getBoundingClientRect();
+      const estimatedMenuWidth = Math.max(rect.width, 180);
+      if (rect.left + estimatedMenuWidth > window.innerWidth - 12 && rect.right - estimatedMenuWidth >= 12) {
+        dropdown.dataset.align = "end";
+      } else {
+        delete dropdown.dataset.align;
+      }
+
       wrapper.setAttribute("data-open", "");
       dropdown.removeAttribute("hidden");
       trigger.setAttribute("aria-expanded", "true");
 
-      const selectedEl = dropdown.querySelector(".custom-select__option.is-selected");
-      if (selectedEl) {
-        selectedEl.scrollIntoView({ block: "nearest" });
-      }
-
-      dropdown.querySelectorAll(".custom-select__option").forEach((o) => o.classList.remove("is-focused"));
-      selectedEl?.classList.add("is-focused");
+      const optionsArray = Array.from(dropdown.querySelectorAll<HTMLDivElement>(".custom-select__option"));
+      const selectedEl = optionsArray.find((o) => o.classList.contains("is-selected")) ?? optionsArray[0];
+      setFocusedOption(optionsArray, selectedEl);
     };
 
     const closeDropdown = () => {
       wrapper.removeAttribute("data-open");
       dropdown.setAttribute("hidden", "");
       trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
     };
 
     trigger.addEventListener("click", (e: Event) => {
@@ -2116,18 +2156,12 @@ function initializeCustomDropdowns() {
             ? (focusedIndex + 1) % optionsArray.length
             : (focusedIndex - 1 + optionsArray.length) % optionsArray.length;
 
-        optionsArray.forEach((o) => o.classList.remove("is-focused"));
-        const newFocused = optionsArray[focusedIndex];
-        newFocused?.classList.add("is-focused");
-        newFocused?.scrollIntoView({ block: "nearest" });
+        setFocusedOption(optionsArray, optionsArray[focusedIndex]);
       } else if (e.key === "Home" || e.key === "End") {
         if (isOpen && hasOptions) {
           e.preventDefault();
           focusedIndex = e.key === "Home" ? 0 : optionsArray.length - 1;
-          optionsArray.forEach((o) => o.classList.remove("is-focused"));
-          const newFocused = optionsArray[focusedIndex];
-          newFocused?.classList.add("is-focused");
-          newFocused?.scrollIntoView({ block: "nearest" });
+          setFocusedOption(optionsArray, optionsArray[focusedIndex]);
         }
       } else if (e.key === "PageUp" || e.key === "PageDown") {
         if (isOpen && hasOptions) {
@@ -2137,10 +2171,7 @@ function initializeCustomDropdowns() {
             e.key === "PageDown"
               ? Math.min(optionsArray.length - 1, focusedIndex + step)
               : Math.max(0, focusedIndex - step);
-          optionsArray.forEach((o) => o.classList.remove("is-focused"));
-          const newFocused = optionsArray[focusedIndex];
-          newFocused?.classList.add("is-focused");
-          newFocused?.scrollIntoView({ block: "nearest" });
+          setFocusedOption(optionsArray, optionsArray[focusedIndex]);
         }
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -2181,11 +2212,7 @@ function initializeCustomDropdowns() {
 
         if (matchIndex !== -1) {
           e.preventDefault();
-          focusedIndex = matchIndex;
-          optionsArray.forEach((o) => o.classList.remove("is-focused"));
-          const newFocused = optionsArray[focusedIndex];
-          newFocused?.classList.add("is-focused");
-          newFocused?.scrollIntoView({ block: "nearest" });
+          setFocusedOption(optionsArray, optionsArray[matchIndex]);
         }
       }
     });
@@ -2199,7 +2226,9 @@ function closeAllCustomDropdowns(exceptEl?: HTMLElement) {
     if (el !== exceptEl) {
       el.removeAttribute("data-open");
       el.querySelector(".custom-select__dropdown")?.setAttribute("hidden", "");
-      el.querySelector(".custom-select__trigger")?.setAttribute("aria-expanded", "false");
+      const trg = el.querySelector(".custom-select__trigger");
+      trg?.setAttribute("aria-expanded", "false");
+      trg?.removeAttribute("aria-activedescendant");
     }
   });
 }
