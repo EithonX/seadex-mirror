@@ -4,17 +4,28 @@ import { formatDate } from "./format";
 import { escapeHtml } from "./html";
 import { renderCloseIcon, renderMoonIcon, renderSearchIcon, renderSunIcon } from "./icons";
 
-export type PageContext = "index" | "entry" | "about" | "sheet";
+export type PageContext = "index" | "entry" | "about" | "sheet" | "not-found";
 
-export function renderPageFrame(context: PageContext, content: string, status?: MirrorStatus | null) {
+export function renderAppShell(context: PageContext, status?: MirrorStatus | null) {
   return `
-    ${renderShell(context)}
-    ${content}
+    ${renderHeader(context)}
+    <main id="route-main" class="page"></main>
     ${renderSiteFooter(status)}
+    ${renderSearchDialog()}
   `;
 }
 
-function renderShell(context: PageContext) {
+export function updateHeaderNavState(context: PageContext) {
+  document.querySelectorAll<HTMLAnchorElement>(".site-nav a[data-nav-route]").forEach((link) => {
+    if (link.dataset.navRoute === context) {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  });
+}
+
+function renderHeader(context: PageContext) {
   return `
     <header class="site-header">
       <div class="site-header__inner">
@@ -24,9 +35,9 @@ function renderShell(context: PageContext) {
             <span class="brand-label">SeaDex</span>
           </a>
           <nav class="site-nav" aria-label="Primary navigation">
-            <a href="/about"${context === "about" ? ` aria-current="page"` : ""}>About</a>
+            <a href="/about" data-nav-route="about"${context === "about" ? ` aria-current="page"` : ""}>About</a>
             <a href="${escapeHtml(REPO_GITHUB_URL)}" target="_blank" rel="noreferrer">GitHub</a>
-            <a href="/sheet"${context === "sheet" ? ` aria-current="page"` : ""}>Sheet</a>
+            <a href="/sheet" data-nav-route="sheet"${context === "sheet" ? ` aria-current="page"` : ""}>Sheet</a>
           </nav>
         </div>
 
@@ -46,31 +57,37 @@ function renderShell(context: PageContext) {
   `;
 }
 
-export function renderSiteFooter(status?: MirrorStatus | null) {
+export function renderSiteFooterInner(status?: MirrorStatus | null) {
   const updatedDate = status?.sync.lastRebuildFinishedAt ? formatDate(status.sync.lastRebuildFinishedAt) : null;
 
   return `
-    <footer class="site-footer">
-      <div class="site-footer__inner">
-        <div class="site-footer__left">
-          <span class="site-footer__brand">SeaDex Mirror</span>
-          <span class="site-footer__by">by <a href="${escapeHtml(DEVELOPER_GITHUB_URL)}" target="_blank" rel="noreferrer">${escapeHtml(DEVELOPER_GITHUB_USERNAME)}</a></span>
-        </div>
-        <div class="site-footer__right">
-          ${
-            status
-              ? `
-                <div class="site-footer__stats">
-                  <span class="stat-group"><strong class="stat-num">${status.counts.entries.toLocaleString()}</strong> entries</span>
-                  <span class="stat-sep">&bull;</span>
-                  <span class="stat-group"><strong class="stat-num">${status.counts.torrents.toLocaleString()}</strong> torrents</span>
-                  ${updatedDate ? `<span class="stat-sep stat-sep--time">&bull;</span><span class="stat-group stat-group--time">Updated ${escapeHtml(updatedDate)}</span>` : ""}
-                </div>
-              `
-              : ""
-          }
-        </div>
+    <div class="site-footer__inner">
+      <div class="site-footer__left">
+        <span class="site-footer__brand">SeaDex Mirror</span>
+        <span class="site-footer__by">by <a href="${escapeHtml(DEVELOPER_GITHUB_URL)}" target="_blank" rel="noreferrer">${escapeHtml(DEVELOPER_GITHUB_USERNAME)}</a></span>
       </div>
+      <div class="site-footer__right">
+        ${
+          status
+            ? `
+              <div class="site-footer__stats">
+                <span class="stat-group"><strong class="stat-num">${status.counts.entries.toLocaleString()}</strong> entries</span>
+                <span class="stat-sep">&bull;</span>
+                <span class="stat-group"><strong class="stat-num">${status.counts.torrents.toLocaleString()}</strong> torrents</span>
+                ${updatedDate ? `<span class="stat-sep stat-sep--time">&bull;</span><span class="stat-group stat-group--time">Updated ${escapeHtml(updatedDate)}</span>` : ""}
+              </div>
+            `
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
+
+export function renderSiteFooter(status?: MirrorStatus | null) {
+  return `
+    <footer id="site-footer" class="site-footer">
+      ${renderSiteFooterInner(status)}
     </footer>
   `;
 }
@@ -116,56 +133,54 @@ export function renderSheetSkeleton() {
     .join("");
 
   return `
-    <main class="page page--sheet">
-      <section class="sheet-workbook sheet-skeleton" aria-busy="true">
-        <span class="skeleton-sr">Loading sheet workbook...</span>
-        <div class="sheet-workbook__panel sheet-workbook__masthead sheet-skeleton__masthead" aria-hidden="true">
-          <div class="sheet-workbook__title-row">
-            <div class="skeleton-block sheet-skeleton__title"></div>
-            <div class="skeleton-block sheet-skeleton__badge"></div>
-          </div>
-          <div class="sheet-workbook__masthead-actions sheet-skeleton__masthead-actions">
-            <div class="skeleton-block sheet-skeleton__upstream"></div>
-            <div class="skeleton-block sheet-skeleton__credit"></div>
+    <section class="sheet-workbook sheet-skeleton" aria-busy="true">
+      <span class="skeleton-sr">Loading sheet workbook...</span>
+      <div class="sheet-workbook__panel sheet-workbook__masthead sheet-skeleton__masthead" aria-hidden="true">
+        <div class="sheet-workbook__title-row">
+          <div class="skeleton-block sheet-skeleton__title"></div>
+          <div class="skeleton-block sheet-skeleton__badge"></div>
+        </div>
+        <div class="sheet-workbook__masthead-actions sheet-skeleton__masthead-actions">
+          <div class="skeleton-block sheet-skeleton__upstream"></div>
+          <div class="skeleton-block sheet-skeleton__credit"></div>
+        </div>
+      </div>
+      <div class="sheet-workbook__panel sheet-workbook__toolbar sheet-skeleton__toolbar" aria-hidden="true">
+        <div class="sheet-workbook__tabs sheet-skeleton__tabs">${tabs}</div>
+        <div class="sheet-workbook__toolbar-side">
+          <div class="skeleton-block sheet-workbook__search sheet-skeleton__search"></div>
+        </div>
+      </div>
+      <section class="sheet-workbook__grid sheet-skeleton__grid" aria-hidden="true">
+        <div class="sheet-table-shell">
+          <div class="sheet-table-scroll">
+            <table class="sheet-table sheet-skeleton__table">
+              <colgroup>
+                <col style="width:56px" />
+                <col style="width:314px" />
+                <col style="width:318px" />
+                <col style="width:252px" />
+                <col style="width:252px" />
+                <col style="width:108px" />
+                <col style="width:560px" />
+              </colgroup>
+              <thead>
+                <tr class="sheet-skeleton__head-row">
+                  <th class="sheet-table__head sheet-table__head--number"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line sheet-skeleton__head-line--num"></div></div></th>
+                  <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 45px;"></div></div></th>
+                  <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 95px;"></div></div></th>
+                  <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 80px;"></div></div></th>
+                  <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 100px;"></div></div></th>
+                  <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 65px;"></div></div></th>
+                  <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 45px;"></div></div></th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
           </div>
         </div>
-        <div class="sheet-workbook__panel sheet-workbook__toolbar sheet-skeleton__toolbar" aria-hidden="true">
-          <div class="sheet-workbook__tabs sheet-skeleton__tabs">${tabs}</div>
-          <div class="sheet-workbook__toolbar-side">
-            <div class="skeleton-block sheet-workbook__search sheet-skeleton__search"></div>
-          </div>
-        </div>
-        <section class="sheet-workbook__grid sheet-skeleton__grid" aria-hidden="true">
-          <div class="sheet-table-shell">
-            <div class="sheet-table-scroll">
-              <table class="sheet-table sheet-skeleton__table">
-                <colgroup>
-                  <col style="width:56px" />
-                  <col style="width:314px" />
-                  <col style="width:318px" />
-                  <col style="width:252px" />
-                  <col style="width:252px" />
-                  <col style="width:108px" />
-                  <col style="width:560px" />
-                </colgroup>
-                <thead>
-                  <tr class="sheet-skeleton__head-row">
-                    <th class="sheet-table__head sheet-table__head--number"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line sheet-skeleton__head-line--num"></div></div></th>
-                    <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 45px;"></div></div></th>
-                    <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 95px;"></div></div></th>
-                    <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 80px;"></div></div></th>
-                    <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 100px;"></div></div></th>
-                    <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 65px;"></div></div></th>
-                    <th class="sheet-table__head"><div class="sheet-cell-body"><div class="skeleton-block sheet-skeleton__head-line" style="width: 45px;"></div></div></th>
-                  </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-              </table>
-            </div>
-          </div>
-        </section>
       </section>
-    </main>
+    </section>
   `;
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -72,6 +72,7 @@ async function startFixtureServer() {
   const workbookBuffer = await buildWorkbookBuffer();
   const state = {
     aniListForbidden: false,
+    aniListAbsentIds: new Set(),
     entries: [entry(1, "torrent-1"), entry(2, "torrent-2")],
   };
   const counters = {
@@ -151,11 +152,12 @@ async function startFixtureServer() {
       }
       const body = JSON.parse(await readRequestBody(request));
       const ids = Array.isArray(body?.variables?.ids) ? body.variables.ids : [];
+      const media = ids.filter((id) => !state.aniListAbsentIds.has(id)).map((id) => aniListMedia(id));
       writeJson(response, {
         data: {
           Page: {
-            pageInfo: { total: ids.length },
-            media: ids.map((id) => aniListMedia(id)),
+            pageInfo: { total: media.length },
+            media,
           },
         },
       });
@@ -181,6 +183,9 @@ async function startFixtureServer() {
     },
     setAniListForbidden(value) {
       state.aniListForbidden = Boolean(value);
+    },
+    setAniListAbsentIds(ids) {
+      state.aniListAbsentIds = new Set(ids);
     },
     addEntry(alID) {
       state.entries.push(entry(alID, `torrent-${alID}`));
@@ -254,6 +259,7 @@ test("unchanged build confirms lightweight guards and skips the full SeaDex craw
   assert.match(first.stdout, /"action": "rebuilt"/u);
   assert.ok(fixture.counters.fullEntryPages > 0, "first build must perform a full SeaDex crawl");
   assert.equal(fixture.counters.aniList, 1);
+  await assert.rejects(access(join(outputDir, "sheet.json")), "dead sheet.json must not be emitted");
 
   fixture.resetCounters();
   const second = await runBuilder(args);
@@ -267,7 +273,6 @@ test("unchanged build confirms lightweight guards and skips the full SeaDex craw
   assert.equal(fixture.counters.workbook, 1, "workbook content still participates in change detection");
   assert.equal(fixture.counters.aniList, 0, "fresh AniList cache must not be refreshed on an unchanged skip");
 });
-
 
 test("fresh build fails closed when AniList is unavailable and no previous cache exists", async (t) => {
   const fixture = await startFixtureServer();
@@ -293,7 +298,6 @@ test("fresh build fails closed when AniList is unavailable and no previous cache
   );
   assert.equal(fixture.counters.aniList, 1, "terminal 403 must stop after the first AniList request");
 });
-
 
 test("source growth fails closed when AniList cannot resolve the newly added entry", async (t) => {
   const fixture = await startFixtureServer();
@@ -325,4 +329,53 @@ test("source growth fails closed when AniList cannot resolve the newly added ent
   );
   assert.ok(fixture.counters.fullEntryPages > 0, "a changed source must still perform the full SeaDex crawl");
   assert.equal(fixture.counters.aniList, 1, "terminal AniList 403 must stop after the first unresolved batch");
+});
+
+test("single AniList-absent ID on a healthy 200 response preserves SeaDex data without wedging rebuilds", async (t) => {
+  const fixture = await startFixtureServer();
+  const outputDir = await mkdtemp(join(tmpdir(), "seadex-absent-anilist-id-"));
+  fixture.addEntry(3);
+  fixture.setAniListAbsentIds([3]);
+  t.after(async () => {
+    await fixture.close();
+    await rm(outputDir, { recursive: true, force: true });
+  });
+
+  const result = await runBuilder([
+    `--source=${fixture.baseUrl}`,
+    `--anilist=${fixture.baseUrl}/graphql`,
+    `--sheetWorkbookUrl=${fixture.baseUrl}/sheet.xlsx`,
+    `--out=${outputDir}`,
+    "--delayMs=0",
+    "--retryLimit=0",
+    "--sourceCaptureAttempts=2",
+  ]);
+  assert.match(result.stdout, /"action": "rebuilt"/u);
+  assert.match(result.stdout, /"entries": 3/u);
+  assert.match(result.stdout, /"anilistMedia": 2/u);
+  assert.match(result.stdout, /"absentOnAniList": 1/u);
+  assert.match(result.stdout, /"apiUnresolved": 0/u);
+});
+
+test("empty HTTP 200 AniList response still fails closed", async (t) => {
+  const fixture = await startFixtureServer();
+  const outputDir = await mkdtemp(join(tmpdir(), "seadex-empty-anilist-200-"));
+  fixture.setAniListAbsentIds([1, 2]);
+  t.after(async () => {
+    await fixture.close();
+    await rm(outputDir, { recursive: true, force: true });
+  });
+
+  await assert.rejects(
+    runBuilder([
+      `--source=${fixture.baseUrl}`,
+      `--anilist=${fixture.baseUrl}/graphql`,
+      `--sheetWorkbookUrl=${fixture.baseUrl}/sheet.xlsx`,
+      `--out=${outputDir}`,
+      "--delayMs=0",
+      "--retryLimit=0",
+      "--sourceCaptureAttempts=2",
+    ]),
+    /resolved 0\/2 active entry record\(s\).*refusing to publish an incomplete snapshot/u,
+  );
 });

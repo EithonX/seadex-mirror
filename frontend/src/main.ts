@@ -1,5 +1,11 @@
 import "./styles.css";
-import { renderPageFrame, renderSearchDialog, renderSheetSkeleton } from "./app-shell";
+import {
+  renderAppShell,
+  renderSheetSkeleton,
+  renderSiteFooterInner,
+  updateHeaderNavState,
+  type PageContext,
+} from "./app-shell";
 import {
   buildSeasonOptions,
   buildYearOptions,
@@ -21,7 +27,13 @@ import {
   UPSTREAM_SHEET_URL,
   UPSTREAM_SITE_URL,
 } from "./constants";
-import { renderEntryContent, renderEntryError, renderEntryLoading, renderEntryNotFound } from "./entry-page";
+import {
+  renderEntryContent,
+  renderEntryError,
+  renderEntryLoading,
+  renderEntryNotFound,
+  renderRouteNotFound,
+} from "./entry-page";
 import { formatCatalogFormat, formatDate } from "./format";
 import { debounce, escapeHtml, isTypingTarget, query, safeExternalUrl } from "./html";
 import {
@@ -31,7 +43,6 @@ import {
   renderDoubleChevronRightIcon,
   renderExternalIcon,
   renderGithubIcon,
-  renderLogInIcon,
   renderMixerIcon,
   renderSearchIcon,
 } from "./icons";
@@ -54,12 +65,15 @@ import {
 const DEFAULT_PAGE_SIZE = 30;
 const FETCH_JSON_TIMEOUT_MS = 20_000;
 const FETCH_JSON_RETRY_DELAYS_MS = [800, 1_600];
+const SHEET_SEARCH_DEBOUNCE_MS = 180;
+const SHEET_STYLE_ELEMENT_ID = "sheet-workbook-inline-styles";
 
 type RouteContext =
   | { kind: "index" }
   | { kind: "about" }
   | { kind: "sheet" }
-  | { kind: "entry"; alId: number };
+  | { kind: "entry"; alId: number }
+  | { kind: "not-found"; pathname: string };
 
 type CatalogState = {
   search: string;
@@ -77,7 +91,6 @@ type SortableColumn = {
   label: string;
 };
 
-// Header columns that participate in sorting. Best/Alt/action columns are intentionally excluded.
 const SORTABLE_COLUMNS: SortableColumn[] = [
   { field: "title", label: "Title" },
   { field: "format", label: "Format" },
@@ -100,32 +113,35 @@ type SheetWorkbookState = {
   query: string;
 };
 
-type EntryPayloadResult =
-  | { ok: true; payload: EntryPayload }
-  | { ok: false; error: unknown };
-
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) {
   throw new Error("App root not found.");
 }
 const appRoot = app;
 
+let routeMain: HTMLElement | null = null;
+let siteFooter: HTMLElement | null = null;
+let latestStatus: MirrorStatus | null = null;
+let currentRouteKind: PageContext = "index";
+let activeNavId = 0;
+let routeCleanup: (() => void) | null = null;
+let closeSearchDialogRef: (() => void) | null = null;
+
 let cachedCatalogPromise: Promise<CatalogIndexPayload> | null = null;
+let resolvedCatalog: CatalogIndexPayload | null = null;
 let cachedSheetWorkbookPromise: Promise<SheetWorkbookPayload> | null = null;
+let resolvedSheetWorkbook: SheetWorkbookPayload | null = null;
 let cachedSheetRendererPromise: Promise<typeof import("./sheet-workbook")> | null = null;
+let resolvedSheetRenderer: typeof import("./sheet-workbook") | null = null;
 const entryPayloadCache = new Map<number, Promise<EntryPayload>>();
+const resolvedEntryPayloads = new Map<number, EntryPayload>();
 const entryPrefetchAttempts = new Set<number>();
-let globalKeydownCleanup: (() => void) | null = null;
 const wiredCatalogActionRoots = new WeakSet<HTMLElement>();
-let catalogMenuOutsideClickWired = false;
 
 applySavedTheme();
 
 boot().catch((error) => {
-  appRoot.innerHTML = renderFatal(error);
-  document.querySelector<HTMLButtonElement>("[data-fatal-retry]")?.addEventListener("click", () => {
-    window.location.reload();
-  });
+  renderFatalIntoView(error);
 });
 
 class FetchJsonError extends Error {
@@ -172,47 +188,193 @@ class InvalidJsonError extends FetchJsonError {
 }
 
 async function boot() {
-  const route = parseRoute(window.location.pathname);
-  renderInitialRouteLoading(route);
-  const statusPromise = loadStatusSafe();
+  const initialRoute = parseRoute(window.location.pathname);
+  currentRouteKind = initialRoute.kind;
 
-  if (route.kind === "entry") {
-    setDocumentMeta("SeaDex Mirror");
-    const entryLoad = loadEntryPayload(route.alId);
-    const status = await statusPromise;
-    await renderEntry(status, route.alId, entryLoad.result, entryLoad.url);
-    return;
-  }
+  appRoot.innerHTML = renderAppShell(initialRoute.kind, latestStatus);
+  routeMain = query<HTMLElement>("#route-main");
+  siteFooter = query<HTMLElement>("#site-footer");
 
-  if (route.kind === "index") {
-    setDocumentMeta("SeaDex Mirror");
-    const catalogPromise = getCatalog();
-    const status = await statusPromise;
-    await renderCatalog(status, catalogPromise);
-    return;
-  }
-
-  if (route.kind === "sheet") {
-    setDocumentMeta("Sheet | SeaDex Mirror");
-    const sheetRendererPromise = loadSheetRenderer();
-    const workbookPromise = loadSheetWorkbookPayload();
-    const status = await statusPromise;
-    await renderSheet(status, sheetRendererPromise, workbookPromise);
-    return;
-  }
-
-  setDocumentMeta("About | SeaDex Mirror");
-  renderAbout(await statusPromise);
+  wireShellOnce();
+  void hydrateStatusInBackground();
+  await renderCurrentRoute();
 }
 
-function loadEntryPayload(alId: number) {
-  const url = getEntryDataUrl(alId);
-  const result = loadCachedEntryPayload(alId).then(
-    (payload): EntryPayloadResult => ({ ok: true, payload }),
-    (error: unknown): EntryPayloadResult => ({ ok: false, error }),
-  );
+async function hydrateStatusInBackground() {
+  const status = await loadStatusSafe();
+  if (!status) {
+    return;
+  }
+  latestStatus = status;
+  if (siteFooter) {
+    siteFooter.innerHTML = renderSiteFooterInner(status);
+  }
+  if (currentRouteKind === "about") {
+    hydrateAboutStats(status);
+  }
+}
 
-  return { url, result };
+function hydrateAboutStats(status: MirrorStatus) {
+  const entriesEl = document.querySelector<HTMLElement>("[data-about-entries]");
+  const torrentsEl = document.querySelector<HTMLElement>("[data-about-torrents]");
+  const updatedEl = document.querySelector<HTMLElement>("[data-about-updated]");
+  if (entriesEl) {
+    entriesEl.textContent = status.counts.entries.toLocaleString();
+  }
+  if (torrentsEl) {
+    torrentsEl.textContent = status.counts.torrents.toLocaleString();
+  }
+  if (updatedEl) {
+    updatedEl.textContent = status.sync.lastRebuildFinishedAt
+      ? formatDate(status.sync.lastRebuildFinishedAt)
+      : "Unavailable";
+  }
+}
+
+function wireShellOnce() {
+  wireThemeToggle();
+  closeSearchDialogRef = wireSearchDialog();
+
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) {
+      return;
+    }
+
+    if (!target.closest(".custom-select")) {
+      closeAllCustomDropdowns();
+    }
+    if (!target.closest(".row-menu-shell")) {
+      closeCatalogRowMenus();
+    }
+
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    const anchor = target.closest<HTMLAnchorElement>("a[href]");
+    if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) {
+      return;
+    }
+
+    const rawHref = anchor.getAttribute("href");
+    if (!rawHref || rawHref.startsWith("#")) {
+      return;
+    }
+
+    let url: URL;
+    try {
+      url = new URL(anchor.href, window.location.origin);
+    } catch {
+      return;
+    }
+
+    if (url.origin !== window.location.origin) {
+      return;
+    }
+    if (/^\/(?:mirror-data|assets)\//.test(url.pathname) || /\.[a-z0-9]+$/i.test(url.pathname)) {
+      return;
+    }
+
+    event.preventDefault();
+    navigateTo(`${url.pathname}${url.search}${url.hash}`);
+  });
+
+  window.addEventListener("popstate", () => {
+    closeSearchDialogRef?.();
+    closeAllCustomDropdowns();
+    closeCatalogRowMenus();
+    void renderCurrentRoute();
+  });
+}
+
+function navigateTo(targetUrl: string) {
+  closeSearchDialogRef?.();
+  closeAllCustomDropdowns();
+  closeCatalogRowMenus();
+
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (targetUrl === currentUrl) {
+    window.scrollTo(0, 0);
+    return;
+  }
+
+  window.history.pushState(null, "", targetUrl);
+  window.scrollTo(0, 0);
+  void renderCurrentRoute();
+}
+
+async function renderCurrentRoute() {
+  const navId = ++activeNavId;
+  routeCleanup?.();
+  routeCleanup = null;
+
+  const route = parseRoute(window.location.pathname);
+  currentRouteKind = route.kind;
+  updateHeaderNavState(route.kind);
+
+  try {
+    switch (route.kind) {
+      case "index":
+        setDocumentMeta("SeaDex Mirror");
+        await renderCatalog(navId);
+        return;
+      case "entry":
+        setDocumentMeta("SeaDex Mirror");
+        await renderEntry(route.alId, navId);
+        return;
+      case "sheet":
+        setDocumentMeta("Sheet | SeaDex Mirror");
+        await renderSheet(navId);
+        return;
+      case "about":
+        setDocumentMeta("About | SeaDex Mirror");
+        renderAbout();
+        return;
+      case "not-found":
+        setDocumentMeta("Page Not Found | SeaDex Mirror");
+        setMainView("page page--error", renderRouteNotFound(route.pathname));
+        return;
+    }
+  } catch (error) {
+    if (navId !== activeNavId) {
+      return;
+    }
+    renderFatalIntoView(error);
+  }
+}
+
+function setMainView(className: string, html: string) {
+  if (!routeMain) {
+    throw new Error("Route outlet not initialized.");
+  }
+  routeMain.className = className;
+  routeMain.innerHTML = html;
+}
+
+function renderFatalIntoView(error: unknown) {
+  const html = renderFatal(error);
+  if (routeMain) {
+    routeMain.className = "fatal";
+    routeMain.innerHTML = html;
+  } else {
+    appRoot.innerHTML = `<main class="fatal">${html}</main>`;
+  }
+
+  document.querySelector<HTMLButtonElement>("[data-fatal-retry]")?.addEventListener("click", () => {
+    if (routeMain) {
+      void renderCurrentRoute();
+    } else {
+      window.location.reload();
+    }
+  });
 }
 
 function loadCachedEntryPayload(alId: number) {
@@ -221,21 +383,27 @@ function loadCachedEntryPayload(alId: number) {
     return cached;
   }
 
-  const promise = fetchJson<EntryPayload>(getEntryDataUrl(alId)).catch((error: unknown) => {
-    entryPayloadCache.delete(alId);
-    throw error;
-  });
+  const promise = fetchJson<EntryPayload>(getEntryDataUrl(alId))
+    .then((payload) => {
+      resolvedEntryPayloads.set(alId, payload);
+      return payload;
+    })
+    .catch((error: unknown) => {
+      entryPayloadCache.delete(alId);
+      throw error;
+    });
   entryPayloadCache.set(alId, promise);
   return promise;
 }
 
 function prefetchEntryPayload(alId: number) {
-  if (entryPrefetchAttempts.has(alId)) {
+  if (entryPrefetchAttempts.has(alId) || resolvedEntryPayloads.has(alId)) {
     return;
   }
 
   entryPrefetchAttempts.add(alId);
   loadCachedEntryPayload(alId).catch((error: unknown) => {
+    entryPrefetchAttempts.delete(alId);
     console.debug("Entry prefetch failed.", { alId, error });
   });
 }
@@ -244,240 +412,157 @@ function getEntryDataUrl(alId: number) {
   return `${DATA_ROOT}/entries/${alId}.json`;
 }
 
-function renderInitialRouteLoading(route: RouteContext) {
-  switch (route.kind) {
-    case "index":
-      setDocumentMeta("SeaDex Mirror");
-      appRoot.innerHTML = renderPageFrame(
-        "index",
-        `
-          <main class="page page--catalog">
-            ${renderCatalogSkeleton()}
-          </main>
-          ${renderSearchDialog()}
-        `,
-      );
-      return;
-    case "entry":
-      appRoot.innerHTML = renderPageFrame(
-        "entry",
-        `
-          <main class="page page--entry">
-            ${renderEntryLoading()}
-          </main>
-          ${renderSearchDialog()}
-        `,
-      );
-      return;
-    case "sheet":
-      setDocumentMeta("Sheet | SeaDex Mirror");
-      document.body.classList.add("is-sheet-page");
-      appRoot.innerHTML = renderPageFrame(
-        "sheet",
-        `
-          ${renderSheetSkeleton()}
-          ${renderSearchDialog()}
-        `,
-      );
-      return;
-    case "about":
-      return;
-  }
-}
-
-// Conservatively prefetch entry payloads for catalog rows/cards as they approach
-// the viewport. Returns null when IntersectionObserver is unavailable so callers
-// can fall back to the existing hover/focus prefetch behaviour.
-function createCatalogPrefetchObserver(): IntersectionObserver | null {
-  if (typeof IntersectionObserver === "undefined") {
-    return null;
-  }
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) {
-          continue;
-        }
-
-        const alId = Number((entry.target as HTMLElement).dataset.entryId);
-        if (Number.isFinite(alId)) {
-          prefetchEntryPayload(alId);
-        }
-
-        // Only prefetch once per element.
-        observer.unobserve(entry.target);
-      }
-    },
-    { rootMargin: "400px 0px" },
-  );
-
-  return observer;
-}
-
 function parseRoute(pathname: string): RouteContext {
   const normalized = pathname.replace(/\/+$/, "") || "/";
   if (normalized === "/") {
     return { kind: "index" };
   }
-
   if (normalized === "/about") {
     return { kind: "about" };
   }
-
   if (normalized === "/sheet") {
     return { kind: "sheet" };
   }
 
   const match = normalized.match(/^\/(\d+)$/);
-  if (!match) {
-    throw new Error("Unknown route. Return to the index and try again.");
+  if (match) {
+    return { kind: "entry", alId: Number(match[1]) };
   }
 
-  return { kind: "entry", alId: Number(match[1]) };
+  return { kind: "not-found", pathname: normalized };
 }
 
-async function renderCatalog(
-  status: MirrorStatus | null,
-  catalogPromise: Promise<CatalogIndexPayload> = getCatalog(),
-) {
-  appRoot.innerHTML = renderPageFrame(
-    "index",
-    `
-      <main class="page page--catalog">
-        ${renderCatalogSkeleton()}
-      </main>
-      ${renderSearchDialog()}
-    `,
-  );
-  wireCommonUi(status, "index");
+async function renderCatalog(navId: number) {
+  if (!resolvedCatalog) {
+    setMainView("page page--catalog", renderCatalogSkeleton());
+  }
 
-  const catalog = await catalogPromise;
+  const catalog = resolvedCatalog ?? (await getCatalog());
+  if (navId !== activeNavId) {
+    return;
+  }
+
   const state = readCatalogStateFromUrl();
   const seasonOptions = buildSeasonOptions(catalog.items);
   const yearOptions = buildYearOptions(catalog.items);
 
-  appRoot.innerHTML = renderPageFrame(
-    "index",
+  setMainView(
+    "page page--catalog",
     `
-      <main class="page page--catalog">
-        <section class="catalog-page">
-          <div class="catalog-toolbar">
-            <div class="catalog-toolbar__group catalog-toolbar__group--search">
-              <label class="control-shell control-shell--search" for="catalog-search">
-                ${renderSearchIcon()}
-                <input id="catalog-search" class="control-input" type="search" placeholder="Filter anime..." value="${escapeHtml(state.search)}" autocomplete="off" />
-              </label>
-              <button id="mobile-filter-trigger" class="mobile-filter-button" type="button" aria-expanded="false">
-                ${renderMixerIcon()}
-                <span>Filters</span>
-                <span id="mobile-filter-badge" class="mobile-filter-badge" hidden></span>
-              </button>
-            </div>
-            <div class="catalog-toolbar__filters" id="catalog-toolbar-filters">
-              <div class="catalog-toolbar__filters-inner">
-                <div class="catalog-toolbar__group catalog-toolbar__group--grow">
-                  <label class="control-select control-select--dashed">
-                    <span>Format</span>
-                    <select id="catalog-format">
-                      <option value="">All formats</option>
-                      ${renderFormatOptions(state.format)}
-                    </select>
-                  </label>
-                  <label class="control-select">
-                    <span>Season</span>
-                    <select id="catalog-season">
-                      <option value="">All seasons</option>
-                      ${seasonOptions
-                        .map(
-                          (option) =>
-                            `<option value="${escapeHtml(option.value)}"${option.value === state.season ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
-                        )
-                        .join("")}
-                    </select>
-                  </label>
-                  <label class="control-select">
-                    <span>Year</span>
-                    <select id="catalog-year">
-                      <option value="">All years</option>
-                      ${yearOptions
-                        .map(
-                          (option) =>
-                            `<option value="${escapeHtml(option.value)}"${option.value === state.year ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
-                        )
-                        .join("")}
-                    </select>
-                  </label>
-                </div>
-                <div class="catalog-toolbar__group">
-                  <label class="control-select">
-                    <span>View</span>
-                    <select id="catalog-sort">
-                      <option value="updated"${state.sort === "updated" ? " selected" : ""}>Latest updates</option>
-                      <option value="title"${state.sort === "title" ? " selected" : ""}>Alphabetical</option>
-                      <option value="format"${state.sort === "format" ? " selected" : ""}>Format</option>
-                      <option value="year"${state.sort === "year" ? " selected" : ""}>Newest year</option>
-                      <option value="episodes"${state.sort === "episodes" ? " selected" : ""}>Most episodes</option>
-                      <option value="score"${state.sort === "score" ? " selected" : ""}>Highest score</option>
-                    </select>
-                  </label>
-                </div>
+      <section class="catalog-page">
+        <div class="catalog-toolbar">
+          <div class="catalog-toolbar__group catalog-toolbar__group--search">
+            <label class="control-shell control-shell--search" for="catalog-search">
+              ${renderSearchIcon()}
+              <input id="catalog-search" class="control-input" type="search" placeholder="Filter anime..." value="${escapeHtml(state.search)}" autocomplete="off" />
+            </label>
+            <button id="mobile-filter-trigger" class="mobile-filter-button" type="button" aria-expanded="false">
+              ${renderMixerIcon()}
+              <span>Filters</span>
+              <span id="mobile-filter-badge" class="mobile-filter-badge" hidden></span>
+            </button>
+          </div>
+          <div class="catalog-toolbar__filters" id="catalog-toolbar-filters">
+            <div class="catalog-toolbar__filters-inner">
+              <div class="catalog-toolbar__group catalog-toolbar__group--grow">
+                <label class="control-select control-select--dashed">
+                  <span>Format</span>
+                  <select id="catalog-format">
+                    <option value="">All formats</option>
+                    ${renderFormatOptions(state.format)}
+                  </select>
+                </label>
+                <label class="control-select">
+                  <span>Season</span>
+                  <select id="catalog-season">
+                    <option value="">All seasons</option>
+                    ${seasonOptions
+                      .map(
+                        (option) =>
+                          `<option value="${escapeHtml(option.value)}"${option.value === state.season ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
+                      )
+                      .join("")}
+                  </select>
+                </label>
+                <label class="control-select">
+                  <span>Year</span>
+                  <select id="catalog-year">
+                    <option value="">All years</option>
+                    ${yearOptions
+                      .map(
+                        (option) =>
+                          `<option value="${escapeHtml(option.value)}"${option.value === state.year ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
+                      )
+                      .join("")}
+                  </select>
+                </label>
+              </div>
+              <div class="catalog-toolbar__group">
+                <label class="control-select">
+                  <span>View</span>
+                  <select id="catalog-sort">
+                    <option value="updated"${state.sort === "updated" ? " selected" : ""}>Latest updates</option>
+                    <option value="title"${state.sort === "title" ? " selected" : ""}>Alphabetical</option>
+                    <option value="format"${state.sort === "format" ? " selected" : ""}>Format</option>
+                    <option value="year"${state.sort === "year" ? " selected" : ""}>Newest year</option>
+                    <option value="episodes"${state.sort === "episodes" ? " selected" : ""}>Most episodes</option>
+                    <option value="score"${state.sort === "score" ? " selected" : ""}>Highest score</option>
+                  </select>
+                </label>
               </div>
             </div>
           </div>
+        </div>
 
-          <div class="catalog-active-filters" id="catalog-active-filters" hidden></div>
+        <div class="catalog-active-filters" id="catalog-active-filters" hidden></div>
 
-          <section class="catalog-table-shell">
-            <div class="catalog-table-shell__scroll">
-              <table class="catalog-table" aria-label="SeaDex mirror catalog">
-                <thead>
-                  <tr>
-                    ${renderSortableHeader("title", "Title", state)}
-                    ${renderSortableHeader("format", "Format", state)}
-                    ${renderSortableHeader("year", "Year", state)}
-                    ${renderSortableHeader("episodes", "Episodes", state)}
-                    <th>Best</th>
-                    <th>Alt</th>
-                    ${renderSortableHeader("updated", "Updated", state)}
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="catalog-body"></tbody>
-              </table>
-            </div>
-            <div id="catalog-mobile" class="catalog-mobile"></div>
-          </section>
-
-          <div class="catalog-footer">
-            <div class="catalog-footer__summary" id="catalog-summary">Loading rows...</div>
-            <div class="catalog-footer__controls">
-              <label class="rows-control">
-                <span>Rows per page</span>
-                <select id="catalog-limit">
-                  <option value="15"${state.limit === 15 ? " selected" : ""}>15</option>
-                  <option value="30"${state.limit === 30 ? " selected" : ""}>30</option>
-                  <option value="60"${state.limit === 60 ? " selected" : ""}>60</option>
-                  <option value="90"${state.limit === 90 ? " selected" : ""}>90</option>
-                </select>
-              </label>
-              <div class="page-indicator" id="catalog-indicator">Page 1 of 1</div>
-              <div class="pager">
-                <button id="catalog-first" class="ghost-icon-button ghost-icon-button--desktop" type="button" aria-label="Go to first page">${renderDoubleChevronLeftIcon()}</button>
-                <button id="catalog-prev" class="ghost-icon-button" type="button" aria-label="Go to previous page">${renderChevronLeftIcon()}</button>
-                <button id="catalog-next" class="ghost-icon-button" type="button" aria-label="Go to next page">${renderChevronRightIcon()}</button>
-                <button id="catalog-last" class="ghost-icon-button ghost-icon-button--desktop" type="button" aria-label="Go to last page">${renderDoubleChevronRightIcon()}</button>
-              </div>
-            </div>
+        <section class="catalog-table-shell">
+          <div class="catalog-table-shell__scroll">
+            <table class="catalog-table" aria-label="SeaDex mirror catalog">
+              <thead>
+                <tr>
+                  ${renderSortableHeader("title", "Title", state)}
+                  ${renderSortableHeader("format", "Format", state)}
+                  ${renderSortableHeader("year", "Year", state)}
+                  ${renderSortableHeader("episodes", "Episodes", state)}
+                  <th>Best</th>
+                  <th>Alt</th>
+                  ${renderSortableHeader("updated", "Updated", state)}
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="catalog-body"></tbody>
+            </table>
           </div>
+          <div id="catalog-mobile" class="catalog-mobile"></div>
         </section>
-      </main>
-      ${renderSearchDialog()}
+
+        <div class="catalog-footer">
+          <div class="catalog-footer__summary" id="catalog-summary">Loading rows...</div>
+          <div class="catalog-footer__controls">
+            <label class="rows-control">
+              <span>Rows per page</span>
+              <select id="catalog-limit">
+                <option value="15"${state.limit === 15 ? " selected" : ""}>15</option>
+                <option value="30"${state.limit === 30 ? " selected" : ""}>30</option>
+                <option value="60"${state.limit === 60 ? " selected" : ""}>60</option>
+                <option value="90"${state.limit === 90 ? " selected" : ""}>90</option>
+              </select>
+            </label>
+            <div class="page-indicator" id="catalog-indicator">Page 1 of 1</div>
+            <div class="pager">
+              <button id="catalog-first" class="ghost-icon-button ghost-icon-button--desktop" type="button" aria-label="Go to first page">${renderDoubleChevronLeftIcon()}</button>
+              <button id="catalog-prev" class="ghost-icon-button" type="button" aria-label="Go to previous page">${renderChevronLeftIcon()}</button>
+              <button id="catalog-next" class="ghost-icon-button" type="button" aria-label="Go to next page">${renderChevronRightIcon()}</button>
+              <button id="catalog-last" class="ghost-icon-button ghost-icon-button--desktop" type="button" aria-label="Go to last page">${renderDoubleChevronRightIcon()}</button>
+            </div>
+          </div>
+        </div>
+      </section>
     `,
-    status,
   );
 
-  wireCommonUi(status, "index");
+  initializeCustomDropdowns();
   wireFilterDrawer();
 
   const searchInput = query<HTMLInputElement>("#catalog-search");
@@ -497,26 +582,14 @@ async function renderCatalog(
   const compactLayoutMedia = window.matchMedia(COMPACT_LAYOUT_MEDIA_QUERY);
 
   let currentPayload: CatalogPayload | null = null;
-  const prefetchObserver = createCatalogPrefetchObserver();
-
-  const observeVisibleEntries = (container: HTMLElement) => {
-    if (!prefetchObserver) {
-      return;
-    }
-    container.querySelectorAll<HTMLElement>("[data-entry-id]").forEach((element) => {
-      prefetchObserver.observe(element);
-    });
-  };
 
   const renderPage = () => {
     state.search = searchInput.value.trim();
     state.format = formatSelect.value;
     state.season = seasonSelect.value;
     state.year = yearSelect.value;
-    // state.sort / state.order are owned by the View select + header sort handlers.
     state.limit = Number.parseInt(limitSelect.value, 10) || DEFAULT_PAGE_SIZE;
 
-    // Update mobile filter badge
     const activeCount =
       (state.search ? 1 : 0) + (state.format ? 1 : 0) + (state.season ? 1 : 0) + (state.year ? 1 : 0);
     const badge = document.getElementById("mobile-filter-badge");
@@ -546,9 +619,6 @@ async function renderCatalog(
     const totalPages = Math.max(1, Math.ceil(currentPayload.pagination.total / state.limit));
     const currentPage = currentPayload.pagination.total === 0 ? 0 : Math.floor(state.offset / state.limit) + 1;
     const useMobileLayout = compactLayoutMedia.matches;
-
-    // Stop observing rows/cards from the previous render; they are about to be replaced.
-    prefetchObserver?.disconnect();
 
     if (currentPayload.items.length === 0) {
       const hasActiveFilters = Boolean(state.search || state.format || state.season || state.year);
@@ -590,7 +660,6 @@ async function renderCatalog(
     lastButton.disabled = currentPage >= totalPages;
 
     wireCatalogActions(body, mobileList);
-    observeVisibleEntries(useMobileLayout ? mobileList : body);
   };
 
   const scheduleRender = createRenderScheduler(renderPage);
@@ -602,7 +671,6 @@ async function renderCatalog(
       formatSelect.value = "";
       seasonSelect.value = "";
       yearSelect.value = "";
-      // Dispatch events so URL state, chips, results, and custom-select labels resync.
       searchInput.dispatchEvent(new Event("input"));
       formatSelect.dispatchEvent(new Event("change"));
       seasonSelect.dispatchEvent(new Event("change"));
@@ -618,17 +686,13 @@ async function renderCatalog(
 
   const debouncedRender = debounce(resetAndRender, 120);
 
-  // When true, a programmatic View-select change is only syncing the label and must
-  // not overwrite the sort order chosen by a header toggle.
   let syncingSortSelect = false;
 
-  // Apply a new sort field/order, syncing the View select, then re-render from page 1.
   const applySort = (field: CatalogSort, order: CatalogSortOrder) => {
     state.sort = field;
     state.order = order;
     if (sortSelect.value !== field) {
       sortSelect.value = field;
-      // Keep the custom dropdown label in sync without recursively re-applying sort.
       syncingSortSelect = true;
       sortSelect.dispatchEvent(new Event("change"));
       syncingSortSelect = false;
@@ -645,13 +709,18 @@ async function renderCatalog(
       return;
     }
     const nextSort = normalizeCatalogSort(sortSelect.value);
-    // Selecting a field from the View menu resets to that field's default order.
     state.sort = nextSort;
     state.order = defaultSortOrder(nextSort);
     resetAndRender();
   });
   limitSelect.addEventListener("change", resetAndRender);
-  bindMediaQueryChange(compactLayoutMedia, scheduleRender);
+  const unbindMedia = bindMediaQueryChange(compactLayoutMedia, scheduleRender);
+
+  routeCleanup = () => {
+    unbindMedia();
+    closeAllCustomDropdowns();
+    closeCatalogRowMenus();
+  };
 
   wireSortableHeaders(applySort, () => state);
   wireActiveFilterChips({
@@ -692,96 +761,91 @@ async function renderCatalog(
   renderPage();
 }
 
-async function renderSheet(
-  status: MirrorStatus | null,
-  sheetRendererPromise: Promise<typeof import("./sheet-workbook")> = loadSheetRenderer(),
-  workbookPromise: Promise<SheetWorkbookPayload> = loadSheetWorkbookPayload(),
-) {
+async function renderSheet(navId: number) {
   document.body.classList.add("is-sheet-page");
+  routeCleanup = cleanupSheetRoute;
 
-  appRoot.innerHTML = renderPageFrame(
-    "sheet",
-    `
-      ${renderSheetSkeleton()}
-      ${renderSearchDialog()}
-    `,
-  );
-  wireCommonUi(status, "sheet");
+  if (!resolvedSheetRenderer || !resolvedSheetWorkbook) {
+    setMainView("page page--sheet", renderSheetSkeleton());
+  }
 
-  const [sheetRenderer, workbook] = await Promise.all([sheetRendererPromise, workbookPromise]);
+  const [sheetRenderer, workbook] = await Promise.all([
+    resolvedSheetRenderer ?? loadSheetRenderer(),
+    resolvedSheetWorkbook ?? loadSheetWorkbookPayload(),
+  ]);
+  if (navId !== activeNavId) {
+    return;
+  }
+
+  mountSheetStyleElement(sheetRenderer.renderSheetWorkbookStyleRules(workbook.styles));
+
   const state = readSheetWorkbookStateFromUrl(workbook, sheetRenderer.resolveSheetWorkbookSheet);
   let activeSheet = sheetRenderer.resolveSheetWorkbookSheet(workbook, state.tab);
   const creditLabel = workbook.credit?.label ?? "Original sheet by SeaSmoke#0002";
   const creditUrl = safeExternalUrl(workbook.credit?.url ?? null);
 
-  appRoot.innerHTML = renderPageFrame(
-    "sheet",
+  setMainView(
+    "page page--sheet",
     `
-      <main class="page page--sheet">
-        <style id="sheet-workbook-inline-styles">${sheetRenderer.renderSheetWorkbookStyleRules(workbook.styles)}</style>
-        <section class="sheet-workbook">
-          <div class="sheet-workbook__panel sheet-workbook__masthead">
-            <div class="sheet-workbook__title-row">
-              <h1 class="sheet-workbook__title">SeaDex Sheets <span class="sheet-workbook__badge">Mirror</span></h1>
-            </div>
-            <div class="sheet-workbook__masthead-actions">
-              <a class="sheet-workbook__upstream" href="${escapeHtml(UPSTREAM_SHEET_URL)}" target="_blank" rel="noreferrer">
-                ${renderExternalIcon()}
-                Open upstream
-              </a>
-              <span class="sheet-workbook__credit">
-                ${creditUrl
-                    ? `<a href="${escapeHtml(creditUrl)}" target="_blank" rel="noreferrer">${escapeHtml(creditLabel)}</a>`
-                    : `<strong>${escapeHtml(creditLabel)}</strong>`
-                }
-              </span>
-            </div>
+      <section class="sheet-workbook">
+        <div class="sheet-workbook__panel sheet-workbook__masthead">
+          <div class="sheet-workbook__title-row">
+            <h1 class="sheet-workbook__title">SeaDex Sheets <span class="sheet-workbook__badge">Mirror</span></h1>
+          </div>
+          <div class="sheet-workbook__masthead-actions">
+            <a class="sheet-workbook__upstream" href="${escapeHtml(UPSTREAM_SHEET_URL)}" target="_blank" rel="noreferrer">
+              ${renderExternalIcon()}
+              Open upstream
+            </a>
+            <span class="sheet-workbook__credit">
+              ${creditUrl
+                  ? `<a href="${escapeHtml(creditUrl)}" target="_blank" rel="noreferrer">${escapeHtml(creditLabel)}</a>`
+                  : `<strong>${escapeHtml(creditLabel)}</strong>`
+              }
+            </span>
+          </div>
+        </div>
+
+        <div class="sheet-workbook__panel sheet-workbook__toolbar">
+          <div class="sheet-workbook__tabs" role="tablist" aria-label="Workbook tabs">
+            ${workbook.sheets
+              .map((sheet) => {
+                const safeTabColor = sheetRenderer.sanitizeSheetColor(sheet.tabColor);
+                return `
+                  <button
+                    class="sheet-workbook__tab${sheet.slug === activeSheet.slug ? " is-active" : ""}"
+                    type="button"
+                    role="tab"
+                    aria-selected="${sheet.slug === activeSheet.slug ? "true" : "false"}"
+                    data-sheet-tab="${escapeHtml(sheet.slug)}"
+                    ${safeTabColor ? `style="--sheet-tab-accent:${safeTabColor}"` : ""}
+                  >
+                    <span class="sheet-workbook__tab-dot"></span>
+                    ${escapeHtml(sheet.name)}
+                  </button>
+                `;
+              })
+              .join("")}
           </div>
 
-          <div class="sheet-workbook__panel sheet-workbook__toolbar">
-            <div class="sheet-workbook__tabs" role="tablist" aria-label="Workbook tabs">
-              ${workbook.sheets
-                .map(
-                  (sheet) => `
-                    <button
-                      class="sheet-workbook__tab${sheet.slug === activeSheet.slug ? " is-active" : ""}"
-                      type="button"
-                      role="tab"
-                      aria-selected="${sheet.slug === activeSheet.slug ? "true" : "false"}"
-                      data-sheet-tab="${escapeHtml(sheet.slug)}"
-                      ${sheet.tabColor ? `style="--sheet-tab-accent:${escapeHtml(sheet.tabColor)}"` : ""}
-                    >
-                      <span class="sheet-workbook__tab-dot"></span>
-                      ${escapeHtml(sheet.name)}
-                    </button>
-                  `,
-                )
-                .join("")}
-            </div>
-
-            <div class="sheet-workbook__toolbar-side">
-              <label class="sheet-workbook__search" for="sheet-workbook-query">
-                ${renderSearchIcon()}
-                <input
-                  id="sheet-workbook-query"
-                  type="search"
-                  value="${escapeHtml(state.query)}"
-                  placeholder="Find in current tab..."
-                  autocomplete="off"
-                />
-              </label>
-            </div>
+          <div class="sheet-workbook__toolbar-side">
+            <label class="sheet-workbook__search" for="sheet-workbook-query">
+              ${renderSearchIcon()}
+              <input
+                id="sheet-workbook-query"
+                type="search"
+                value="${escapeHtml(state.query)}"
+                placeholder="Find in current tab..."
+                autocomplete="off"
+              />
+            </label>
           </div>
+        </div>
 
-          <section id="sheet-workbook-grid" class="sheet-workbook__grid" aria-live="polite"></section>
-        </section>
-      </main>
-      ${renderSearchDialog()}
+        <section id="sheet-workbook-grid" class="sheet-workbook__grid" aria-live="polite"></section>
+      </section>
     `,
-    status,
   );
-
-  wireCommonUi(status, "sheet");
 
   const grid = query<HTMLElement>("#sheet-workbook-grid");
   const queryInput = query<HTMLInputElement>("#sheet-workbook-query");
@@ -818,127 +882,110 @@ async function renderSheet(
     debounce(() => {
       state.query = queryInput.value.trim();
       renderWorkbook();
-    }, 80),
+    }, SHEET_SEARCH_DEBOUNCE_MS),
   );
 
   renderWorkbook();
 }
 
-function renderAbout(status: MirrorStatus | null) {
-  const rebuiltLabel = status?.sync.lastRebuildFinishedAt ? formatDate(status.sync.lastRebuildFinishedAt) : "Unavailable";
-
-  appRoot.innerHTML = renderPageFrame(
-    "about",
-    `
-      <main class="page page--about">
-        <section class="about-page">
-          <article class="about-essay">
-            <div class="about-hero">
-              <p class="sheet-kicker">About</p>
-              <h1>SeaDex Mirror</h1>
-              <p class="about-lead">
-                This is a backup mirror of seadex.moe in case the original site is down, slow, or temporarily unavailable. The goal is to keep the public data readable and easy to access, not to replace the upstream project.
-              </p>
-            </div>
-
-            <div class="about-stats">
-              <div class="about-stat">
-                <span class="about-stat__label">
-                  <span class="stat-label-full">Mirrored entries</span>
-                  <span class="stat-label-short">Entries</span>
-                </span>
-                <strong>${status ? status.counts.entries.toLocaleString() : "—"}</strong>
-              </div>
-              <div class="about-stat">
-                <span class="about-stat__label">
-                  <span class="stat-label-full">Torrent rows</span>
-                  <span class="stat-label-short">Torrents</span>
-                </span>
-                <strong>${status ? status.counts.torrents.toLocaleString() : "—"}</strong>
-              </div>
-              <div class="about-stat">
-                <span class="about-stat__label">
-                  <span class="stat-label-full">Last rebuild</span>
-                  <span class="stat-label-short">Updated</span>
-                </span>
-                <strong>${escapeHtml(rebuiltLabel)}</strong>
-              </div>
-            </div>
-
-            <hr class="section-divider" />
-
-            <div class="about-list">
-              <div class="about-block">
-                <h2>The Story Behind This Mirror</h2>
-                <p>Recently I faced issues with the SeaDex website because the AniList API was down. So I made this mirror website. This mirror is here as a backup in case the original site is unavailable. It is meant to give you another way to read the same public SeaDex information when you need it.</p>
-              </div>
-              <div class="about-block">
-                <h2>Who to credit</h2>
-                <p>SeaDex (seadex.moe) is the original source. The recommendations, notes, and torrent information come from them. This mirror only republishes public-facing data with proper credits. Again, kudos to them.</p>
-              </div>
-              <div class="about-block">
-                <h2>Maintainer</h2>
-                <div id="github-maintainer-shell">
-                  ${renderMaintainerProfileCard({
-                    avatarUrl: DEVELOPER_GITHUB_AVATAR_URL,
-                    username: DEVELOPER_GITHUB_USERNAME,
-                    bio: "Keeps this mirror online and updated.",
-                    profileUrl: DEVELOPER_GITHUB_URL,
-                  })}
-                </div>
-              </div>
-              <div class="about-block">
-                <h2>Upstream pages</h2>
-                <p>If you want the original site or its own About page, use the links below.</p>
-                <div class="upstream-links-row">
-                  <a href="${escapeHtml(UPSTREAM_SITE_URL)}" target="_blank" rel="noreferrer" class="upstream-text-link">
-                    <span>seadex.moe</span>
-                    <span class="upstream-text-link__arrow">&nearr;</span>
-                  </a>
-                  <span class="upstream-links-sep">&bull;</span>
-                  <a href="${escapeHtml(UPSTREAM_ABOUT_URL)}" target="_blank" rel="noreferrer" class="upstream-text-link">
-                    <span>SeaDex About</span>
-                    <span class="upstream-text-link__arrow">&nearr;</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-          </article>
-        </section>
-      </main>
-      ${renderSearchDialog()}
-    `,
-    status,
-  );
-
-  wireCommonUi(status, "about");
-
-  const maintainerShell = document.getElementById("github-maintainer-shell");
-  if (maintainerShell) {
-    fetch(`https://api.github.com/users/${encodeURIComponent(DEVELOPER_GITHUB_USERNAME)}`)
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`GitHub profile fetch failed with ${res.status}`);
-        }
-        return res.json();
-      })
-      .then((data) => {
-        maintainerShell.innerHTML = renderMaintainerProfileCard({
-          avatarUrl: typeof data.avatar_url === "string" && data.avatar_url ? data.avatar_url : DEVELOPER_GITHUB_AVATAR_URL,
-          username: typeof data.login === "string" && data.login ? data.login : DEVELOPER_GITHUB_USERNAME,
-          bio: typeof data.bio === "string" && data.bio.trim() ? data.bio.trim() : "Keeps this mirror online and updated.",
-          profileUrl: typeof data.html_url === "string" && data.html_url ? data.html_url : DEVELOPER_GITHUB_URL,
-        });
-      })
-      .catch(() => {
-        maintainerShell.innerHTML = renderMaintainerProfileCard({
-          avatarUrl: DEVELOPER_GITHUB_AVATAR_URL,
-          username: DEVELOPER_GITHUB_USERNAME,
-          bio: "Keeps this mirror online and updated.",
-          profileUrl: DEVELOPER_GITHUB_URL,
-        });
-      });
+function mountSheetStyleElement(cssText: string) {
+  let styleEl = document.getElementById(SHEET_STYLE_ELEMENT_ID) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement("style");
+    styleEl.id = SHEET_STYLE_ELEMENT_ID;
+    document.head.appendChild(styleEl);
   }
+  styleEl.textContent = cssText;
+}
+
+function cleanupSheetRoute() {
+  document.body.classList.remove("is-sheet-page");
+  document.getElementById(SHEET_STYLE_ELEMENT_ID)?.remove();
+}
+
+function renderAbout() {
+  const status = latestStatus;
+  const rebuiltLabel = status?.sync.lastRebuildFinishedAt ? formatDate(status.sync.lastRebuildFinishedAt) : "—";
+
+  setMainView(
+    "page page--about",
+    `
+      <section class="about-page">
+        <article class="about-essay">
+          <div class="about-hero">
+            <p class="sheet-kicker">About</p>
+            <h1>SeaDex Mirror</h1>
+            <p class="about-lead">
+              This is a backup mirror of seadex.moe in case the original site is down, slow, or temporarily unavailable. The goal is to keep the public data readable and easy to access, not to replace the upstream project.
+            </p>
+          </div>
+
+          <div class="about-stats">
+            <div class="about-stat">
+              <span class="about-stat__label">
+                <span class="stat-label-full">Mirrored entries</span>
+                <span class="stat-label-short">Entries</span>
+              </span>
+              <strong data-about-entries>${status ? status.counts.entries.toLocaleString() : "—"}</strong>
+            </div>
+            <div class="about-stat">
+              <span class="about-stat__label">
+                <span class="stat-label-full">Torrent rows</span>
+                <span class="stat-label-short">Torrents</span>
+              </span>
+              <strong data-about-torrents>${status ? status.counts.torrents.toLocaleString() : "—"}</strong>
+            </div>
+            <div class="about-stat">
+              <span class="about-stat__label">
+                <span class="stat-label-full">Last rebuild</span>
+                <span class="stat-label-short">Updated</span>
+              </span>
+              <strong data-about-updated>${escapeHtml(rebuiltLabel)}</strong>
+            </div>
+          </div>
+
+          <hr class="section-divider" />
+
+          <div class="about-list">
+            <div class="about-block">
+              <h2>The Story Behind This Mirror</h2>
+              <p>Recently I faced issues with the SeaDex website because the AniList API was down. So I made this mirror website. This mirror is here as a backup in case the original site is unavailable. It is meant to give you another way to read the same public SeaDex information when you need it.</p>
+            </div>
+            <div class="about-block">
+              <h2>Who to credit</h2>
+              <p>SeaDex (seadex.moe) is the original source. The recommendations, notes, and torrent information come from them. This mirror only republishes public-facing data with proper credits. Again, kudos to them.</p>
+            </div>
+            <div class="about-block">
+              <h2>Maintainer</h2>
+              <div id="github-maintainer-shell">
+                ${renderMaintainerProfileCard({
+                  avatarUrl: DEVELOPER_GITHUB_AVATAR_URL,
+                  username: DEVELOPER_GITHUB_USERNAME,
+                  bio: "Keeps this mirror online and updated.",
+                  profileUrl: DEVELOPER_GITHUB_URL,
+                })}
+              </div>
+            </div>
+            <div class="about-block">
+              <h2>Upstream pages</h2>
+              <p>If you want the original site or its own About page, use the links below.</p>
+              <div class="upstream-links-row">
+                <a href="${escapeHtml(UPSTREAM_SITE_URL)}" target="_blank" rel="noreferrer" class="upstream-text-link">
+                  <span>seadex.moe</span>
+                  <span class="upstream-text-link__arrow">&nearr;</span>
+                </a>
+                <span class="upstream-links-sep">&bull;</span>
+                <a href="${escapeHtml(UPSTREAM_ABOUT_URL)}" target="_blank" rel="noreferrer" class="upstream-text-link">
+                  <span>SeaDex About</span>
+                  <span class="upstream-text-link__arrow">&nearr;</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+    `,
+  );
 }
 
 function renderMaintainerProfileCard(input: {
@@ -967,114 +1014,63 @@ function renderMaintainerProfileCard(input: {
   `;
 }
 
-async function renderEntry(
-  status: MirrorStatus | null,
-  alId: number,
-  entryResultPromise: Promise<EntryPayloadResult>,
-  entryUrl: string,
-) {
-  appRoot.innerHTML = renderPageFrame(
-    "entry",
-    `
-      <main class="page page--entry">
-        ${renderEntryLoading()}
-      </main>
-      ${renderSearchDialog()}
-    `,
-  );
-
-  wireCommonUi(status, "entry");
+async function renderEntry(alId: number, navId: number) {
+  const entryUrl = getEntryDataUrl(alId);
+  const cachedPayload = resolvedEntryPayloads.get(alId);
+  if (!cachedPayload) {
+    setMainView("page page--entry", renderEntryLoading());
+  }
 
   try {
-    const entryResult = await entryResultPromise;
-    if (!entryResult.ok) {
-      throw entryResult.error;
+    const payload = cachedPayload ?? (await loadCachedEntryPayload(alId));
+    if (navId !== activeNavId) {
+      return;
     }
 
-    const payload = entryResult.payload;
-    const entry = payload.entry;
-    setDocumentMeta(`${entry.titles.display} | SeaDex Mirror`);
-
-    appRoot.innerHTML = renderPageFrame(
-      "entry",
-      `
-        ${renderEntryContent(payload)}
-        ${renderSearchDialog()}
-      `,
-      status,
-    );
-
-    wireCommonUi(status, "entry");
+    setDocumentMeta(`${payload.entry.titles.display} | SeaDex Mirror`);
+    setMainView("page page--entry", renderEntryContent(payload));
   } catch (error) {
+    if (navId !== activeNavId) {
+      return;
+    }
+
     if (isNotFoundForUrl(error, entryUrl)) {
-      appRoot.innerHTML = renderPageFrame(
-        "entry",
-        `
-          ${renderEntryNotFound(alId)}
-          ${renderSearchDialog()}
-        `,
-        status,
-      );
-      wireCommonUi(status, "entry");
-      setDocumentMeta(`Entry Not Found | SeaDex Mirror`);
+      setDocumentMeta("Entry Not Found | SeaDex Mirror");
+      setMainView("page page--error", renderEntryNotFound(alId));
       return;
     }
 
     console.error("Failed to load entry:", error);
-    let displayMessage = error instanceof Error ? error.message : String(error);
-    if (isMirrorDataMissingError(error)) {
-      displayMessage = "The detail for this anime entry could not be loaded because it is currently undergoing maintenance. Please check back shortly.";
-    } else {
-      displayMessage = "A temporary network issue occurred. Please refresh or try again later.";
-    }
+    const displayMessage = isMirrorDataMissingError(error)
+      ? "The detail for this anime entry could not be loaded because it is currently undergoing maintenance. Please check back shortly."
+      : "A temporary network issue occurred. Please refresh or try again later.";
 
-    appRoot.innerHTML = renderPageFrame(
-      "entry",
-      `
-        ${renderEntryError(alId, displayMessage)}
-        ${renderSearchDialog()}
-      `,
-      status,
-    );
-    wireCommonUi(status, "entry");
-    setDocumentMeta(`Error | SeaDex Mirror`);
+    setDocumentMeta("Error | SeaDex Mirror");
+    setMainView("page page--error", renderEntryError(displayMessage));
+    document.querySelector<HTMLButtonElement>("[data-entry-retry]")?.addEventListener("click", () => {
+      entryPayloadCache.delete(alId);
+      resolvedEntryPayloads.delete(alId);
+      void renderCurrentRoute();
+    });
   }
 }
 
 function renderFatal(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  let displayMessage = message;
-  if (isMirrorDataMissingError(error)) {
-    displayMessage = "The mirror database is currently undergoing maintenance. Please check back shortly.";
-  }
+  const displayMessage = isMirrorDataMissingError(error)
+    ? "The mirror database is currently undergoing maintenance. Please check back shortly."
+    : message;
 
   return `
-    <main class="fatal">
-      <div class="fatal__panel">
-        <h1>Something slipped.</h1>
-        <p>${escapeHtml(displayMessage)}</p>
-        <div class="fatal__actions">
-          <button class="comparison-link comparison-link--secondary fatal__retry" type="button" data-fatal-retry>Try again</button>
-          <a class="comparison-link comparison-link--secondary" href="/">Return home</a>
-        </div>
+    <div class="fatal__panel">
+      <h1>Something slipped.</h1>
+      <p>${escapeHtml(displayMessage)}</p>
+      <div class="fatal__actions">
+        <button class="comparison-link comparison-link--secondary fatal__retry" type="button" data-fatal-retry>Try again</button>
+        <a class="comparison-link comparison-link--secondary" href="/">Return home</a>
       </div>
-    </main>
+    </div>
   `;
-}
-
-function wireCommonUi(status: MirrorStatus | null, context: "index" | "entry" | "about" | "sheet") {
-  wireThemeToggle();
-  wireSearchDialog(status, context);
-  wireEntryRetry();
-  if (context === "index" || context === "sheet") {
-    initializeCustomDropdowns();
-  }
-}
-
-function wireEntryRetry() {
-  document.querySelector<HTMLButtonElement>("[data-entry-retry]")?.addEventListener("click", () => {
-    window.location.reload();
-  });
 }
 
 function wireThemeToggle() {
@@ -1087,7 +1083,7 @@ function wireThemeToggle() {
   });
 }
 
-function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entry" | "about" | "sheet") {
+function wireSearchDialog(): () => void {
   const dialog = document.querySelector<HTMLDivElement>("#search-dialog");
   const trigger = document.querySelector<HTMLButtonElement>("#global-search-trigger");
   const input = document.querySelector<HTMLInputElement>("#dialog-search-input");
@@ -1095,12 +1091,15 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
   const meta = document.querySelector<HTMLDivElement>("#dialog-search-meta");
 
   if (!dialog || !trigger || !input || !results || !meta) {
-    return;
+    return () => {};
   }
 
   let isOpen = false;
 
   const closeDialog = () => {
+    if (!isOpen) {
+      return;
+    }
     dialog.hidden = true;
     dialog.setAttribute("aria-hidden", "true");
     trigger.setAttribute("aria-expanded", "false");
@@ -1116,7 +1115,11 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
       return;
     }
 
-    const catalog = await getCatalog();
+    const catalog = resolvedCatalog ?? (await getCatalog());
+    if (!isOpen || input.value.trim() !== term) {
+      return;
+    }
+
     const payload = filterCatalogItems(catalog.items, {
       search: term,
       limit: SEARCH_RESULTS_LIMIT,
@@ -1153,7 +1156,7 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
           </div>
         `;
 
-    if (context === "entry" && term) {
+    if (currentRouteKind !== "index" && term) {
       results.insertAdjacentHTML(
         "beforeend",
         `
@@ -1166,12 +1169,6 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
         `,
       );
     }
-
-    results.querySelectorAll<HTMLAnchorElement>(".search-result").forEach((link) => {
-      link.addEventListener("click", () => {
-        closeDialog();
-      });
-    });
   };
 
   const openDialog = async () => {
@@ -1182,7 +1179,7 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
     document.body.classList.add("is-modal-open");
     isOpen = true;
 
-    if (context === "index") {
+    if (currentRouteKind === "index") {
       input.value = document.querySelector<HTMLInputElement>("#catalog-search")?.value ?? "";
     }
 
@@ -1204,8 +1201,7 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
 
   input.addEventListener("input", debounce(() => void updateResults(), 80));
 
-  globalKeydownCleanup?.();
-  const onKeydown = (event: KeyboardEvent) => {
+  window.addEventListener("keydown", (event: KeyboardEvent) => {
     const isSearchShortcut =
       (event.key === "/" && !isTypingTarget(event.target)) ||
       ((event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey));
@@ -1220,22 +1216,15 @@ function wireSearchDialog(_status: MirrorStatus | null, context: "index" | "entr
       event.preventDefault();
       closeDialog();
     }
-  };
-  window.addEventListener("keydown", onKeydown);
-  globalKeydownCleanup = () => {
-    window.removeEventListener("keydown", onKeydown);
-  };
+  });
+
+  return closeDialog;
 }
 
 function wireCatalogActions(body: HTMLElement, mobileList: HTMLElement) {
   attachCatalogActionRoot(body);
   if (mobileList !== body) {
     attachCatalogActionRoot(mobileList);
-  }
-
-  if (!catalogMenuOutsideClickWired) {
-    document.addEventListener("click", closeCatalogMenusOnOutsideClick);
-    catalogMenuOutsideClickWired = true;
   }
 }
 
@@ -1382,7 +1371,7 @@ function openCatalogEntry(href: string, event: MouseEvent | KeyboardEvent) {
     return;
   }
 
-  window.location.assign(href);
+  navigateTo(href);
 }
 
 function toggleCatalogRowMenu(button: HTMLElement) {
@@ -1402,15 +1391,6 @@ function toggleCatalogRowMenu(button: HTMLElement) {
   button.setAttribute("aria-expanded", String(willOpen));
 }
 
-function closeCatalogMenusOnOutsideClick(event: MouseEvent) {
-  const target = getCatalogEventTarget(event);
-  if (target?.closest(".row-menu-shell")) {
-    return;
-  }
-
-  closeCatalogRowMenus();
-}
-
 function closeCatalogRowMenus() {
   document.querySelectorAll<HTMLElement>(".row-menu").forEach((menu) => {
     menu.hidden = true;
@@ -1425,7 +1405,6 @@ function readCatalogStateFromUrl(): CatalogState {
   const limit = clampLimit(params.get("limit"));
   const page = clampPage(params.get("page"));
   const sort = normalizeCatalogSort(params.get("sort"));
-  // Old URLs carry only `sort`; the per-field default order keeps them behaving as before.
   const order = normalizeCatalogSortOrder(params.get("order"), sort);
 
   return {
@@ -1457,7 +1436,6 @@ function syncCatalogStateToUrl(state: CatalogState) {
   if (state.sort !== "updated") {
     params.set("sort", state.sort);
   }
-  // Only serialise order when it differs from the field default, keeping old URLs stable.
   if (state.order !== defaultSortOrder(state.sort)) {
     params.set("order", state.order);
   }
@@ -1468,8 +1446,8 @@ function syncCatalogStateToUrl(state: CatalogState) {
     params.set("page", String(Math.floor(state.offset / state.limit) + 1));
   }
 
-  const query = params.toString();
-  const nextUrl = query ? `/?${query}` : "/";
+  const queryText = params.toString();
+  const nextUrl = queryText ? `/?${queryText}` : "/";
   window.history.replaceState(null, "", nextUrl);
 }
 
@@ -1494,8 +1472,8 @@ function syncSheetWorkbookStateToUrl(state: SheetWorkbookState) {
     params.set("find", state.query);
   }
 
-  const query = params.toString();
-  const nextUrl = query ? `/sheet?${query}` : "/sheet";
+  const queryText = params.toString();
+  const nextUrl = queryText ? `/sheet?${queryText}` : "/sheet";
   window.history.replaceState(null, "", nextUrl);
 }
 
@@ -1513,14 +1491,10 @@ function filterSeasonAndYear(items: CatalogIndexItem[], seasonFilter: string, ye
   return result;
 }
 
-// --- Sortable table headers ------------------------------------------------
-
 function orderWord(order: CatalogSortOrder) {
   return order === "asc" ? "ascending" : "descending";
 }
 
-// The order a click on this header will produce: toggles the active column, or
-// falls back to the field default when activating a new column.
 function nextHeaderOrder(field: CatalogSort, state: CatalogState): CatalogSortOrder {
   if (state.sort === field) {
     return state.order === "asc" ? "desc" : "asc";
@@ -1581,8 +1555,6 @@ function wireSortableHeaders(
   });
 }
 
-// --- Active filter chips ----------------------------------------------------
-
 type CatalogFilterControls = {
   searchInput: HTMLInputElement;
   formatSelect: HTMLSelectElement;
@@ -1591,7 +1563,6 @@ type CatalogFilterControls = {
   resetSort: () => void;
 };
 
-// Read the visible label from the native select so chips mirror the custom-select text.
 function readSelectLabel(select: HTMLSelectElement, fallback: string) {
   const option = select.selectedOptions[0];
   const text = option?.text?.trim();
@@ -1700,7 +1671,6 @@ function wireActiveFilterChips(controls: CatalogFilterControls) {
   const clearSelect = (select: HTMLSelectElement) => {
     if (select.value) {
       select.value = "";
-      // Fires the change handler (re-render) and the custom-select label resync.
       select.dispatchEvent(new Event("change"));
     }
   };
@@ -1747,7 +1717,7 @@ function wireActiveFilterChips(controls: CatalogFilterControls) {
 
 async function loadStatusSafe(): Promise<MirrorStatus | null> {
   try {
-    return await fetchJsonOnce<MirrorStatus>(`${DATA_ROOT}/status.json`, 2_000);
+    return await fetchJsonOnce<MirrorStatus>(`${DATA_ROOT}/status.json`, 4_000);
   } catch (error) {
     console.warn("Snapshot status metadata could not be loaded; continuing with core mirror data.", error);
     return null;
@@ -1756,29 +1726,44 @@ async function loadStatusSafe(): Promise<MirrorStatus | null> {
 
 async function getCatalog() {
   if (!cachedCatalogPromise) {
-    cachedCatalogPromise = fetchJson<CatalogIndexPayload>(`${DATA_ROOT}/catalog.json`).catch((error: unknown) => {
-      cachedCatalogPromise = null;
-      throw error;
-    });
+    cachedCatalogPromise = fetchJson<CatalogIndexPayload>(`${DATA_ROOT}/catalog.json`)
+      .then((payload) => {
+        resolvedCatalog = payload;
+        return payload;
+      })
+      .catch((error: unknown) => {
+        cachedCatalogPromise = null;
+        throw error;
+      });
   }
   return cachedCatalogPromise;
 }
 
 async function loadSheetWorkbookPayload(): Promise<SheetWorkbookPayload> {
   if (!cachedSheetWorkbookPromise) {
-    cachedSheetWorkbookPromise = fetchJson<SheetWorkbookPayload>(`${DATA_ROOT}/sheet-workbook.json`).catch((error: unknown) => {
-      cachedSheetWorkbookPromise = null;
-      throw error;
-    });
+    cachedSheetWorkbookPromise = fetchJson<SheetWorkbookPayload>(`${DATA_ROOT}/sheet-workbook.json`)
+      .then((payload) => {
+        resolvedSheetWorkbook = payload;
+        return payload;
+      })
+      .catch((error: unknown) => {
+        cachedSheetWorkbookPromise = null;
+        throw error;
+      });
   }
   return cachedSheetWorkbookPromise;
 }
 
 function loadSheetRenderer() {
-  cachedSheetRendererPromise ??= import("./sheet-workbook").catch((error: unknown) => {
-    cachedSheetRendererPromise = null;
-    throw error;
-  });
+  cachedSheetRendererPromise ??= import("./sheet-workbook")
+    .then((mod) => {
+      resolvedSheetRenderer = mod;
+      return mod;
+    })
+    .catch((error: unknown) => {
+      cachedSheetRendererPromise = null;
+      throw error;
+    });
   return cachedSheetRendererPromise;
 }
 
@@ -1812,7 +1797,7 @@ async function fetchJsonOnce<T>(url: string, timeoutMs = FETCH_JSON_TIMEOUT_MS):
   const timeout = window.setTimeout(() => {
     didTimeout = true;
     controller.abort();
-  }, FETCH_JSON_TIMEOUT_MS);
+  }, timeoutMs);
 
   let response: Response;
   try {
@@ -1917,9 +1902,7 @@ function readSavedTheme() {
 function saveTheme(theme: "dark" | "light") {
   try {
     window.localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // Theme persistence is optional; keep runtime theme applied.
-  }
+  } catch {}
 }
 
 function applyTheme(theme: "dark" | "light") {
@@ -1943,13 +1926,14 @@ function createRenderScheduler(callback: () => void | Promise<void>) {
   };
 }
 
-function bindMediaQueryChange(mediaQuery: MediaQueryList, callback: () => void) {
+function bindMediaQueryChange(mediaQuery: MediaQueryList, callback: () => void): () => void {
   if (typeof mediaQuery.addEventListener === "function") {
     mediaQuery.addEventListener("change", callback);
-    return;
+    return () => mediaQuery.removeEventListener("change", callback);
   }
 
   mediaQuery.addListener(callback);
+  return () => mediaQuery.removeListener(callback);
 }
 
 function clampLimit(value: string | null) {
@@ -2044,8 +2028,7 @@ function initializeCustomDropdowns() {
         optionEl.setAttribute("data-value", opt.value);
         optionEl.setAttribute("role", "option");
 
-        const isSelected = opt.selected;
-        if (isSelected) {
+        if (opt.selected) {
           optionEl.classList.add("is-selected");
           optionEl.setAttribute("aria-selected", "true");
         }
@@ -2077,16 +2060,6 @@ function initializeCustomDropdowns() {
 
     syncOptions();
 
-    const toggleDropdown = (e: Event) => {
-      e.stopPropagation();
-      const isOpen = wrapper.hasAttribute("data-open");
-      if (isOpen) {
-        closeDropdown();
-      } else {
-        openDropdown();
-      }
-    };
-
     const openDropdown = () => {
       closeAllCustomDropdowns(wrapper);
 
@@ -2099,7 +2072,7 @@ function initializeCustomDropdowns() {
         selectedEl.scrollIntoView({ block: "nearest" });
       }
 
-      dropdown.querySelectorAll(".custom-select__option").forEach(o => o.classList.remove("is-focused"));
+      dropdown.querySelectorAll(".custom-select__option").forEach((o) => o.classList.remove("is-focused"));
       selectedEl?.classList.add("is-focused");
     };
 
@@ -2109,7 +2082,14 @@ function initializeCustomDropdowns() {
       trigger.setAttribute("aria-expanded", "false");
     };
 
-    trigger.addEventListener("click", toggleDropdown);
+    trigger.addEventListener("click", (e: Event) => {
+      e.stopPropagation();
+      if (wrapper.hasAttribute("data-open")) {
+        closeDropdown();
+      } else {
+        openDropdown();
+      }
+    });
 
     select.addEventListener("change", () => {
       syncOptions();
@@ -2118,7 +2098,7 @@ function initializeCustomDropdowns() {
     trigger.addEventListener("keydown", (e: KeyboardEvent) => {
       const isOpen = wrapper.hasAttribute("data-open");
       const optionsArray = Array.from(dropdown.querySelectorAll<HTMLDivElement>(".custom-select__option"));
-      let focusedIndex = optionsArray.findIndex(o => o.classList.contains("is-focused"));
+      let focusedIndex = optionsArray.findIndex((o) => o.classList.contains("is-focused"));
       const hasOptions = optionsArray.length > 0;
 
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -2131,13 +2111,12 @@ function initializeCustomDropdowns() {
           return;
         }
 
-        if (e.key === "ArrowDown") {
-          focusedIndex = (focusedIndex + 1) % optionsArray.length;
-        } else {
-          focusedIndex = (focusedIndex - 1 + optionsArray.length) % optionsArray.length;
-        }
+        focusedIndex =
+          e.key === "ArrowDown"
+            ? (focusedIndex + 1) % optionsArray.length
+            : (focusedIndex - 1 + optionsArray.length) % optionsArray.length;
 
-        optionsArray.forEach(o => o.classList.remove("is-focused"));
+        optionsArray.forEach((o) => o.classList.remove("is-focused"));
         const newFocused = optionsArray[focusedIndex];
         newFocused?.classList.add("is-focused");
         newFocused?.scrollIntoView({ block: "nearest" });
@@ -2145,7 +2124,7 @@ function initializeCustomDropdowns() {
         if (isOpen && hasOptions) {
           e.preventDefault();
           focusedIndex = e.key === "Home" ? 0 : optionsArray.length - 1;
-          optionsArray.forEach(o => o.classList.remove("is-focused"));
+          optionsArray.forEach((o) => o.classList.remove("is-focused"));
           const newFocused = optionsArray[focusedIndex];
           newFocused?.classList.add("is-focused");
           newFocused?.scrollIntoView({ block: "nearest" });
@@ -2154,12 +2133,11 @@ function initializeCustomDropdowns() {
         if (isOpen && hasOptions) {
           e.preventDefault();
           const step = 10;
-          if (e.key === "PageDown") {
-            focusedIndex = Math.min(optionsArray.length - 1, focusedIndex + step);
-          } else {
-            focusedIndex = Math.max(0, focusedIndex - step);
-          }
-          optionsArray.forEach(o => o.classList.remove("is-focused"));
+          focusedIndex =
+            e.key === "PageDown"
+              ? Math.min(optionsArray.length - 1, focusedIndex + step)
+              : Math.max(0, focusedIndex - step);
+          optionsArray.forEach((o) => o.classList.remove("is-focused"));
           const newFocused = optionsArray[focusedIndex];
           newFocused?.classList.add("is-focused");
           newFocused?.scrollIntoView({ block: "nearest" });
@@ -2168,14 +2146,10 @@ function initializeCustomDropdowns() {
         e.preventDefault();
         if (!isOpen) {
           openDropdown();
-        } else {
-          if (!hasOptions) {
-            return;
-          }
+        } else if (hasOptions) {
           const newFocused = optionsArray[focusedIndex];
           if (newFocused) {
-            const val = newFocused.getAttribute("data-value") || "";
-            select.value = val;
+            select.value = newFocused.getAttribute("data-value") || "";
             select.dispatchEvent(new Event("change"));
             closeDropdown();
           }
@@ -2186,7 +2160,6 @@ function initializeCustomDropdowns() {
       } else if (e.key === "Tab") {
         closeDropdown();
       } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        // Simple typeahead: search for options starting with the typed letter
         const char = e.key.toLowerCase();
         if (!isOpen) {
           openDropdown();
@@ -2199,8 +2172,7 @@ function initializeCustomDropdowns() {
         let matchIndex = -1;
         for (let i = 0; i < optionsArray.length; i++) {
           const checkIndex = (startIndex + i) % optionsArray.length;
-          const optEl = optionsArray[checkIndex];
-          const text = optEl.querySelector("span")?.textContent?.trim().toLowerCase() || "";
+          const text = optionsArray[checkIndex]?.querySelector("span")?.textContent?.trim().toLowerCase() || "";
           if (text.startsWith(char)) {
             matchIndex = checkIndex;
             break;
@@ -2210,7 +2182,7 @@ function initializeCustomDropdowns() {
         if (matchIndex !== -1) {
           e.preventDefault();
           focusedIndex = matchIndex;
-          optionsArray.forEach(o => o.classList.remove("is-focused"));
+          optionsArray.forEach((o) => o.classList.remove("is-focused"));
           const newFocused = optionsArray[focusedIndex];
           newFocused?.classList.add("is-focused");
           newFocused?.scrollIntoView({ block: "nearest" });
@@ -2226,30 +2198,20 @@ function closeAllCustomDropdowns(exceptEl?: HTMLElement) {
   document.querySelectorAll(".custom-select[data-open]").forEach((el) => {
     if (el !== exceptEl) {
       el.removeAttribute("data-open");
-      const drp = el.querySelector(".custom-select__dropdown");
-      drp?.setAttribute("hidden", "");
-      const trg = el.querySelector(".custom-select__trigger");
-      trg?.setAttribute("aria-expanded", "false");
+      el.querySelector(".custom-select__dropdown")?.setAttribute("hidden", "");
+      el.querySelector(".custom-select__trigger")?.setAttribute("aria-expanded", "false");
     }
   });
 }
 
-// Global click event to close dropdowns when clicking outside
-document.addEventListener("click", (e) => {
-  const target = e.target as HTMLElement;
-  if (!target.closest(".custom-select")) {
-    closeAllCustomDropdowns();
-  }
-});
- 
 function wireFilterDrawer() {
   const trigger = document.querySelector<HTMLButtonElement>("#mobile-filter-trigger");
   const filtersContainer = document.querySelector<HTMLDivElement>("#catalog-toolbar-filters");
- 
+
   if (!trigger || !filtersContainer) return;
- 
+
   let isOpen = false;
- 
+
   trigger.addEventListener("click", () => {
     isOpen = !isOpen;
     trigger.setAttribute("aria-expanded", String(isOpen));

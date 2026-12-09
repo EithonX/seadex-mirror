@@ -49,7 +49,6 @@ export function renderEntryContent(payload: EntryPayload): string {
   const posterUrl = safeExternalUrl(entry.coverImage.extraLarge);
 
   return `
-    <main class="page page--entry">
       ${
         entry.incomplete
           ? `
@@ -152,7 +151,6 @@ export function renderEntryContent(payload: EntryPayload): string {
           ${renderRelationsSection(entry.relations)}
         </section>
       </div>
-    </main>
   `;
 }
 
@@ -620,45 +618,60 @@ function trimDisplayUrl(url: string) {
 
 export function renderEntryNotFound(alId: number) {
   return `
-    <main class="page page--error">
-      <div class="error-panel">
-        <div class="error-panel__badge">404</div>
-        <div class="error-panel__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search-x"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        </div>
-        <h1>Entry Not Found</h1>
-        <p>We couldn't find a mirrored entry for ID <strong>${alId}</strong> in our catalog database. It may not be tracked yet or was removed.</p>
-        <div class="error-panel__actions">
-          <a class="comparison-link" href="/">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left"><path d="m12 19-7-7 7-7"/><path d="M5 12h14"/></svg>
-            <span>Return to Catalog</span>
-          </a>
-        </div>
+    <div class="error-panel">
+      <div class="error-panel__badge">404</div>
+      <div class="error-panel__icon">
+        <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search-x"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       </div>
-    </main>
+      <h1>Entry Not Found</h1>
+      <p>We couldn't find a mirrored entry for ID <strong>${alId}</strong> in our catalog database. It may not be tracked yet or was removed.</p>
+      <div class="error-panel__actions">
+        <a class="comparison-link" href="/">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left"><path d="m12 19-7-7 7-7"/><path d="M5 12h14"/></svg>
+          <span>Return to Catalog</span>
+        </a>
+      </div>
+    </div>
   `;
 }
 
-export function renderEntryError(alId: number, message: string) {
+export function renderRouteNotFound(pathname: string) {
   return `
-    <main class="page page--error">
-      <div class="error-panel">
-        <div class="error-panel__badge error-panel__badge--error">ERROR</div>
-        <div class="error-panel__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-alert"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12" y1="16" y2="16"/></svg>
-        </div>
-        <h1>Failed to Load Entry</h1>
-        <p>${escapeHtml(message)}</p>
-        <div class="error-panel__actions">
-          <button class="comparison-link" type="button" data-entry-retry>
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-refresh-cw"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-            <span>Retry Loading</span>
-          </button>
-          <a class="comparison-link comparison-link--secondary" href="/">
-            <span>Return to Catalog</span>
-          </a>
-        </div>
+    <div class="error-panel">
+      <div class="error-panel__badge">404</div>
+      <div class="error-panel__icon">
+        <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search-x"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       </div>
-    </main>
+      <h1>Page Not Found</h1>
+      <p>No mirror page exists at <strong>${escapeHtml(pathname)}</strong>.</p>
+      <div class="error-panel__actions">
+        <a class="comparison-link" href="/">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left"><path d="m12 19-7-7 7-7"/><path d="M5 12h14"/></svg>
+          <span>Return to Catalog</span>
+        </a>
+      </div>
+    </div>
+  `;
+}
+
+export function renderEntryError(message: string) {
+  return `
+    <div class="error-panel">
+      <div class="error-panel__badge error-panel__badge--error">ERROR</div>
+      <div class="error-panel__icon">
+        <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-alert"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12" y1="16" y2="16"/></svg>
+      </div>
+      <h1>Failed to Load Entry</h1>
+      <p>${escapeHtml(message)}</p>
+      <div class="error-panel__actions">
+        <button class="comparison-link" type="button" data-entry-retry>
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-refresh-cw"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span>Retry Loading</span>
+        </button>
+        <a class="comparison-link comparison-link--secondary" href="/">
+          <span>Return to Catalog</span>
+        </a>
+      </div>
+    </div>
   `;
 }

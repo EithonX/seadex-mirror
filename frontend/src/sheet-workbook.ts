@@ -7,7 +7,15 @@ import {
   type SheetWorkbookRow,
   type SheetWorkbookSheet,
 } from "../../shared/mirror";
-import { safeExternalUrl } from "./html";
+import {
+  sanitizeFontSizePt,
+  sanitizeFontWeight,
+  sanitizeHexColor,
+  sanitizeHorizontalAlign,
+  sanitizeSheetFontFamily,
+  sanitizeVerticalAlign,
+} from "../../shared/sheet-style-sanitizer.mjs";
+import { escapeHtml, safeExternalUrl } from "./html";
 
 const URL_PATTERN = /(https?:\/\/[^\s<]+)/g;
 
@@ -92,6 +100,8 @@ export type RenderSheetWorkbookGridResult = {
 
 const catalogSheetModelCache = new WeakMap<SheetWorkbookSheet, CatalogSheetModel>();
 const notesSheetModelCache = new WeakMap<SheetWorkbookSheet, NotesSheetModel>();
+
+export { sanitizeHexColor as sanitizeSheetColor };
 
 export function resolveSheetWorkbookSheet(
   workbook: SheetWorkbookPayload,
@@ -728,11 +738,11 @@ function renderRichText(richText: SheetWorkbookRichTextRun[], hyperlink: string 
       const style = renderInlineRichTextStyle(run);
       const runHref = safeExternalUrl(run.hyperlink);
       if (runHref) {
-        return `<a class="sheet-link" href="${escapeHtml(runHref)}" target="_blank" rel="noreferrer"${style ? ` style="${style}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</a>`;
+        return `<a class="sheet-link" href="${escapeHtml(runHref)}" target="_blank" rel="noreferrer"${style ? ` style="${escapeHtml(style)}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</a>`;
       }
 
       const linked = renderAutoLinkedText(run.text, style);
-      return linked || `<span${style ? ` style="${style}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</span>`;
+      return linked || `<span${style ? ` style="${escapeHtml(style)}"` : ""}>${escapeHtml(run.text).replace(/\n/g, "<br />")}</span>`;
     })
     .join("");
 
@@ -771,6 +781,7 @@ function renderAutoLinkedText(text: string, inlineStyle: string) {
   }
 
   URL_PATTERN.lastIndex = 0;
+  const escapedStyle = inlineStyle ? ` style="${escapeHtml(inlineStyle)}"` : "";
   let html = "";
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -780,17 +791,17 @@ function renderAutoLinkedText(text: string, inlineStyle: string) {
     const safeUrl = safeExternalUrl(url);
     const before = text.slice(lastIndex, match.index);
     if (before) {
-      html += `<span${inlineStyle ? ` style="${inlineStyle}"` : ""}>${escapeHtml(before).replace(/\n/g, "<br />")}</span>`;
+      html += `<span${escapedStyle}>${escapeHtml(before).replace(/\n/g, "<br />")}</span>`;
     }
     html += safeUrl
-      ? `<a class="sheet-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer"${inlineStyle ? ` style="${inlineStyle}"` : ""}>${escapeHtml(url)}</a>`
+      ? `<a class="sheet-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer"${escapedStyle}>${escapeHtml(url)}</a>`
       : escapeHtml(url);
     lastIndex = match.index + url.length;
   }
 
   const trailing = text.slice(lastIndex);
   if (trailing) {
-    html += `<span${inlineStyle ? ` style="${inlineStyle}"` : ""}>${escapeHtml(trailing).replace(/\n/g, "<br />")}</span>`;
+    html += `<span${escapedStyle}>${escapeHtml(trailing).replace(/\n/g, "<br />")}</span>`;
   }
 
   URL_PATTERN.lastIndex = 0;
@@ -798,7 +809,7 @@ function renderAutoLinkedText(text: string, inlineStyle: string) {
 }
 
 function renderInlineRichTextStyle(run: SheetWorkbookRichTextRun) {
-  const declarations = [];
+  const declarations: string[] = [];
   if (run.bold) {
     declarations.push("font-weight:700");
   }
@@ -806,10 +817,11 @@ function renderInlineRichTextStyle(run: SheetWorkbookRichTextRun) {
     declarations.push("font-style:italic");
   }
 
-  const isLinkColor = run.color && HYPERLINK_COLORS.has(run.color.toLowerCase());
+  const safeColor = sanitizeHexColor(run.color);
+  const isLinkColor = Boolean(safeColor && HYPERLINK_COLORS.has(safeColor));
 
   if (run.underline || run.strike) {
-    const lines = [];
+    const lines: string[] = [];
     if (run.underline && !isLinkColor) {
       lines.push("underline");
     }
@@ -820,37 +832,44 @@ function renderInlineRichTextStyle(run: SheetWorkbookRichTextRun) {
       declarations.push(`text-decoration-line:${lines.join(" ")}`);
     }
   }
-  if (run.color && !isLinkColor) {
-    declarations.push(`color:${run.color}`);
+  if (safeColor && !isLinkColor) {
+    declarations.push(`color:${safeColor}`);
   }
-  if (run.fontName) {
-    declarations.push(`font-family:${renderSheetFontFamily(run.fontName)}`);
+  const safeFont = sanitizeSheetFontFamily(run.fontName);
+  if (safeFont) {
+    declarations.push(`font-family:${safeFont}`);
   }
-  if (run.fontSize) {
-    declarations.push(`font-size:${run.fontSize}pt`);
+  const safeSize = sanitizeFontSizePt(run.fontSize);
+  if (safeSize !== null) {
+    declarations.push(`font-size:${safeSize}pt`);
   }
   return declarations.join(";");
 }
 
 function renderSheetWorkbookStyleDeclaration(style: SheetWorkbookCellStyle, isDark: boolean) {
-  const declarations = [];
-  if (style.fontName) {
-    declarations.push(`font-family:${renderSheetFontFamily(style.fontName)}`);
+  const declarations: string[] = [];
+  const safeFont = sanitizeSheetFontFamily(style.fontName);
+  if (safeFont) {
+    declarations.push(`font-family:${safeFont}`);
   }
-  if (style.fontSize) {
-    declarations.push(`font-size:${style.fontSize}pt`);
+  const safeSize = sanitizeFontSizePt(style.fontSize);
+  if (safeSize !== null) {
+    declarations.push(`font-size:${safeSize}pt`);
   }
-  if (style.fontWeight) {
-    declarations.push(`font-weight:${style.fontWeight}`);
+  const safeWeight = sanitizeFontWeight(style.fontWeight);
+  if (safeWeight !== null) {
+    declarations.push(`font-weight:${safeWeight}`);
   }
   if (style.italic) {
     declarations.push("font-style:italic");
   }
 
-  const isLinkColor = style.textColor && HYPERLINK_COLORS.has(style.textColor.toLowerCase());
+  const safeTextColor = sanitizeHexColor(style.textColor);
+  const safeBgColor = sanitizeHexColor(style.backgroundColor);
+  const isLinkColor = Boolean(safeTextColor && HYPERLINK_COLORS.has(safeTextColor));
 
   if (style.underline || style.strike) {
-    const lines = [];
+    const lines: string[] = [];
     if (style.underline && !isLinkColor) {
       lines.push("underline");
     }
@@ -862,50 +881,42 @@ function renderSheetWorkbookStyleDeclaration(style: SheetWorkbookCellStyle, isDa
     }
   }
 
-  const hasBg = style.backgroundColor && style.backgroundColor.toLowerCase() !== "#ffffff";
-  const isWhiteBg = style.backgroundColor && style.backgroundColor.toLowerCase() === "#ffffff";
+  const hasBg = Boolean(safeBgColor && safeBgColor !== "#ffffff");
+  const isWhiteBg = safeBgColor === "#ffffff";
 
   if (isDark) {
-    // In dark mode: keep colored backgrounds, use white text for readability
-    if (hasBg) {
-      declarations.push(`background:${style.backgroundColor} !important`);
-      // White text + dark outline for readability on colored backgrounds
+    if (hasBg && safeBgColor) {
+      declarations.push(`background:${safeBgColor} !important`);
       declarations.push(`color:#ffffff !important`);
       declarations.push(`text-shadow:0 0 2px rgba(0,0,0,0.8), 0 1px 3px rgba(0,0,0,0.6)`);
     } else if (isWhiteBg) {
-      // White bg -> transparent in dark mode
       declarations.push(`background:transparent !important`);
       declarations.push(`color:var(--sheet-text) !important`);
-    } else {
-      // No bg set
-      if (style.textColor && !isLinkColor && style.textColor.toLowerCase() !== "#000000") {
-        declarations.push(`color:${style.textColor} !important`);
-      } else if (style.textColor) {
-        declarations.push(`color:var(--sheet-text) !important`);
-      }
+    } else if (safeTextColor && !isLinkColor && safeTextColor !== "#000000") {
+      declarations.push(`color:${safeTextColor} !important`);
+    } else if (safeTextColor) {
+      declarations.push(`color:var(--sheet-text) !important`);
     }
   } else {
-    // Light mode: render as-is
-    if (style.textColor && !isLinkColor) {
-      declarations.push(`color:${style.textColor} !important`);
+    if (safeTextColor && !isLinkColor) {
+      declarations.push(`color:${safeTextColor} !important`);
     }
-    if (style.backgroundColor) {
-      declarations.push(`background:${style.backgroundColor} !important`);
+    if (safeBgColor) {
+      declarations.push(`background:${safeBgColor} !important`);
     }
   }
 
-  if (style.horizontalAlign) {
-    declarations.push(`text-align:${style.horizontalAlign}`);
+  const safeHAlign = sanitizeHorizontalAlign(style.horizontalAlign);
+  if (safeHAlign) {
+    declarations.push(`text-align:${safeHAlign}`);
   }
-  if (style.verticalAlign) {
-    declarations.push(`vertical-align:${style.verticalAlign}`);
+  const safeVAlign = sanitizeVerticalAlign(style.verticalAlign);
+  if (safeVAlign) {
+    declarations.push(`vertical-align:${safeVAlign}`);
   }
   if (style.wrap) {
     declarations.push("white-space:pre-wrap");
   }
-  // Do NOT render individual cell borders from spreadsheet data.
-  // The table already has uniform 1px teal borders on every th/td.
-  // Rendering the spreadsheet's "thick" 3px borders causes massive vertical bloat.
   return declarations.join(";");
 }
 
@@ -968,19 +979,6 @@ function extractUrls(value: string) {
   return matches ? [...new Set(matches)] : [];
 }
 
-function renderSheetFontFamily(name: string) {
-  if (name === "Roboto") {
-    return `"Roboto","Helvetica Neue",Arial,sans-serif`;
-  }
-  if (name === "Lexend Deca") {
-    return `"Lexend Deca","Roboto","Helvetica Neue",Arial,sans-serif`;
-  }
-  if (name === "Arial") {
-    return `Arial,"Helvetica Neue",sans-serif`;
-  }
-  return `"${name.replace(/"/g, "")}","Roboto","Helvetica Neue",Arial,sans-serif`;
-}
-
 function toSheetColumnPixels(width: number | null | undefined) {
   const source = typeof width === "number" && Number.isFinite(width) ? width : 12.63;
   return Math.max(44, Math.round(source * 7 + 5));
@@ -988,13 +986,4 @@ function toSheetColumnPixels(width: number | null | undefined) {
 
 function compactHtml(value: string) {
   return value.replace(/>\s+</g, "><").trim();
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

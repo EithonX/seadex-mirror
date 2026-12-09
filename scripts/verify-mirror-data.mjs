@@ -16,10 +16,9 @@ const failures = [];
 async function main() {
   await assertDirectory(mirrorDataDir, "mirror data directory");
 
-  const [status, catalog, sheet, sheetWorkbook, aniListCache] = await Promise.all([
+  const [status, catalog, sheetWorkbook, aniListCache] = await Promise.all([
     readJson(join(mirrorDataDir, "status.json")),
     readJson(join(mirrorDataDir, "catalog.json")),
-    readJson(join(mirrorDataDir, "sheet.json")),
     readJson(join(mirrorDataDir, "sheet-workbook.json")),
     readJson(join(mirrorDataDir, "anilist-cache.json")),
   ]);
@@ -27,11 +26,9 @@ async function main() {
   await validateManifest(status);
   validateStatus(status);
   validateCatalog(catalog);
-  validateSheet(sheet);
   validateSheetWorkbook(sheetWorkbook);
   validateAniListCache(aniListCache, status, catalog);
-  validateCrossFileSets(catalog, sheet);
-  await validateEntries(status, catalog, sheet);
+  await validateEntries(status, catalog);
 
   if (failures.length) {
     console.error("Mirror data verification failed:");
@@ -102,14 +99,6 @@ function validateCatalog(value) {
   }
 }
 
-function validateSheet(value) {
-  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length === 0) {
-    fail("sheet.json must contain a non-empty items array.");
-    return;
-  }
-  assertUniqueNumericIds(value.items, "alId", "sheet.json");
-}
-
 function validateSheetWorkbook(value) {
   if (!isRecord(value) || !Array.isArray(value.sheets) || value.sheets.length === 0) {
     fail("sheet-workbook.json must contain a non-empty sheets array.");
@@ -153,21 +142,7 @@ function validateAniListCache(value, status, catalog) {
   }
 }
 
-function validateCrossFileSets(catalog, sheet) {
-  const catalogIds = new Set((catalog?.items ?? []).map((item) => item.alId));
-  const sheetIds = new Set((sheet?.items ?? []).map((item) => item.alId));
-  if (catalogIds.size !== sheetIds.size) {
-    fail(`catalog.json has ${catalogIds.size} IDs while sheet.json has ${sheetIds.size}.`);
-  }
-  for (const id of catalogIds) {
-    if (!sheetIds.has(id)) fail(`sheet.json is missing catalog AniList ID ${id}.`);
-  }
-  for (const id of sheetIds) {
-    if (!catalogIds.has(id)) fail(`sheet.json contains unknown AniList ID ${id}.`);
-  }
-}
-
-async function validateEntries(status, catalog, sheet) {
+async function validateEntries(status, catalog) {
   await assertDirectory(entriesDir, "entries directory");
   let entryFiles = [];
   try {
@@ -186,7 +161,6 @@ async function validateEntries(status, catalog, sheet) {
   }
 
   const catalogById = new Map((catalog?.items ?? []).map((item) => [item.alId, item]));
-  const sheetIds = new Set((sheet?.items ?? []).map((item) => item.alId));
   let torrentCount = 0;
   let bestTorrentCount = 0;
   let entriesWithoutTorrents = 0;
@@ -202,7 +176,6 @@ async function validateEntries(status, catalog, sheet) {
     if (alId !== expectedId) fail(`${file} contains entry.alId ${alId}; expected ${expectedId}.`);
     if (!isNonEmptyString(value.entry?.titles?.display)) fail(`${file} is missing entry.titles.display.`);
     if (!catalogById.has(alId)) fail(`${file} has no matching catalog item.`);
-    if (!sheetIds.has(alId)) fail(`${file} has no matching sheet item.`);
 
     const best = value.torrents.filter((torrent) => torrent?.isBest === true).length;
     if (value.entry.torrentCount !== value.torrents.length) {

@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import ExcelJS from "exceljs";
+import { normalizeWorkbookArgbColor } from "../shared/sheet-style-sanitizer.mjs";
 import { resolveSeaDexTorrentUrl } from "../shared/tracker-links.mjs";
 import { replaceDirectoryAtomically, pathExists } from "./lib/atomic-directory.mjs";
 import { HttpRequestError, fetchWithRetry, readJsonResponse, readResponseBuffer, readTextResponse } from "./lib/http.mjs";
@@ -63,9 +64,7 @@ const ANILIST_MEDIA_QUERY = `
       media(
         id_in:$ids,
         type:ANIME,
-        sort:START_DATE_DESC,
-        format_not:MUSIC,
-        status_not_in:[NOT_YET_RELEASED,CANCELLED]
+        sort:START_DATE_DESC
       ){
         id
         title{userPreferred english}
@@ -458,7 +457,6 @@ async function loadLocalSnapshot(outputDir) {
   try {
     const statusPath = join(outputDir, "status.json");
     const catalogPath = join(outputDir, "catalog.json");
-    const sheetPath = join(outputDir, "sheet.json");
     const sheetWorkbookPath = join(outputDir, "sheet-workbook.json");
     const cachePath = join(outputDir, "anilist-cache.json");
     const entriesDir = join(outputDir, "entries");
@@ -466,16 +464,14 @@ async function loadLocalSnapshot(outputDir) {
     await Promise.all([
       access(statusPath),
       access(catalogPath),
-      access(sheetPath),
       access(sheetWorkbookPath),
       access(cachePath),
       access(entriesDir),
     ]);
 
-    const [statusText, catalogText, sheetText, workbookText, cacheText, entryFiles] = await Promise.all([
+    const [statusText, catalogText, workbookText, cacheText, entryFiles] = await Promise.all([
       readFile(statusPath, "utf8"),
       readFile(catalogPath, "utf8"),
-      readFile(sheetPath, "utf8"),
       readFile(sheetWorkbookPath, "utf8"),
       readFile(cachePath, "utf8"),
       readdir(entriesDir),
@@ -484,7 +480,6 @@ async function loadLocalSnapshot(outputDir) {
     const status = JSON.parse(statusText);
     validateSnapshotSourceRevisionForReuse(status);
     JSON.parse(catalogText);
-    JSON.parse(sheetText);
     JSON.parse(workbookText);
     const cachePayload = JSON.parse(cacheText);
     const expectedEntries = status?.counts?.entries;
@@ -716,7 +711,6 @@ async function writeSnapshot(outputDir, snapshot) {
 
   await writeJson(join(stagedDir, "status.json"), snapshot.status);
   await writeJson(join(stagedDir, "catalog.json"), snapshot.catalog);
-  await writeJson(join(stagedDir, "sheet.json"), snapshot.sheet);
   await writeJson(join(stagedDir, "sheet-workbook.json"), snapshot.sheetWorkbook);
   await writeJson(join(stagedDir, "anilist-cache.json"), {
     schemaVersion: 2,
@@ -765,7 +759,6 @@ async function writeJson(filePath, payload) {
 
 function buildStaticSnapshot(snapshot) {
   const items = [];
-  const sheetItems = [];
   const entryPayloads = new Map();
   const availableAnimeIds = new Set(snapshot.listIds);
 
@@ -813,29 +806,6 @@ function buildStaticSnapshot(snapshot) {
     };
 
     items.push(catalogItem);
-    const bestGroups = catalogItem.bestGroups;
-    const altGroups = catalogItem.altGroups;
-
-    sheetItems.push({
-      alId: entry.alID,
-      recordId: entry.id,
-      title: buildTitles(entry.alID, media).display,
-      format: media?.format ?? null,
-      status: media?.status ?? null,
-      year: media?.startDate?.year ?? media?.seasonYear ?? null,
-      episodes: media?.episodes ?? null,
-      averageScore: media?.averageScore ?? null,
-      incomplete: entry.incomplete === true,
-      comparisonCount: splitLinks(entry.comparison ?? "").map((link) => sanitizeExternalUrl(link)).filter(Boolean).length,
-      torrentCount: torrents.length,
-      bestCount: bestTorrentCount,
-      altCount: Math.max(0, torrents.length - bestTorrentCount),
-      bestGroups,
-      altGroups,
-      excerpt: summarizeNotes(entry.notes ?? ""),
-      updatedAt: entry.updated,
-      searchText: buildSearchText(entry, media),
-    });
 
     entryPayloads.set(entry.alID, {
       source: {
@@ -942,15 +912,6 @@ function buildStaticSnapshot(snapshot) {
     catalog: {
       generatedAt: snapshot.finishedAt,
       items,
-    },
-    sheet: {
-      generatedAt: snapshot.finishedAt,
-      items: sheetItems.sort((left, right) => {
-        return (
-          compareNumbers(Date.parse(right.updatedAt), Date.parse(left.updatedAt)) ||
-          compareStrings(left.title.toLowerCase(), right.title.toLowerCase())
-        );
-      }),
     },
     sheetWorkbook: snapshot.sheetWorkbook,
     anilistCache: snapshot.anilistCache,
@@ -1675,13 +1636,7 @@ function resolveWorkbookColor(color, themeColors) {
 }
 
 function normalizeWorkbookArgb(value) {
-  const input = String(value).trim();
-  if (!input) {
-    return null;
-  }
-
-  const hex = input.length === 8 ? input.slice(2) : input;
-  return `#${hex.toLowerCase()}`;
+  return normalizeWorkbookArgbColor(value);
 }
 
 function normalizeWorkbookFontName(name) {
@@ -1793,8 +1748,7 @@ async function fetchAniListSnapshot(
   cacheTtlHours,
 ) {
   const media = new Map();
-  // Rebuild the cache from the active SeaDex ID set so records for removed entries
-  // cannot accumulate forever. Fresh/stale records are copied below as they are used.
+  // Rebuild cache strictly from active SeaDex IDs so removed entries cannot accumulate.
   const cache = new Map();
   const refreshIds = [];
   const cutoff = Date.now() - cacheTtlHours * 60 * 60 * 1000;
@@ -1803,6 +1757,8 @@ async function fetchAniListSnapshot(
     fetched: 0,
     staleFallback: 0,
     unresolved: 0,
+    apiUnresolved: 0,
+    absentOnAniList: 0,
     ttlHours: cacheTtlHours,
   };
 
@@ -1842,14 +1798,16 @@ async function fetchAniListSnapshot(
         );
         try {
           payload = await fetchAniListBatch(endpoint, batch, "", retryLimit);
+          requestError = null;
         } catch (publicError) {
           requestError = publicError;
         }
       }
     }
 
+    const batchSucceeded = Array.isArray(payload);
     const returnedById = new Map(
-      Array.isArray(payload)
+      batchSucceeded
         ? payload
             .filter((item) => Number.isInteger(item?.id) && item.id > 0)
             .map((item) => [item.id, item])
@@ -1879,9 +1837,14 @@ async function fetchAniListSnapshot(
 
       stats.unresolved += 1;
       batchUnresolved += 1;
+      if (batchSucceeded) {
+        stats.absentOnAniList += 1;
+      } else {
+        stats.apiUnresolved += 1;
+      }
     }
 
-    if (!payload && requestError) {
+    if (!batchSucceeded && requestError) {
       console.warn(
         `${PROGRESS_PREFIX} AniList batch ${index + 1}/${batches.length} unavailable; retained ${batchFallbacks} cached record(s), with ${batchUnresolved} unresolved: ${errorMessage(requestError)}`,
       );
@@ -1891,7 +1854,7 @@ async function fetchAniListSnapshot(
       `AniList batch ${index + 1}/${batches.length} finished (${returnedById.size} fetched, ${media.size} total resolved).`,
     );
 
-    if (!payload && isTerminalAniListAvailabilityError(requestError) && index < batches.length - 1) {
+    if (!batchSucceeded && isTerminalAniListAvailabilityError(requestError) && index < batches.length - 1) {
       const remainingIds = batches.slice(index + 1).flat();
       const fallback = retainAniListCacheFallbacks(remainingIds, existingCache, media, cache, stats);
       console.warn(
@@ -1905,9 +1868,9 @@ async function fetchAniListSnapshot(
     }
   }
 
-  if (stats.unresolved > 0) {
+  if (stats.absentOnAniList > 0) {
     console.warn(
-      `${PROGRESS_PREFIX} AniList enrichment is unavailable for ${stats.unresolved} entry/entries. SeaDex source data will still be preserved.`,
+      `${PROGRESS_PREFIX} AniList returned no media record for ${stats.absentOnAniList} active SeaDex ID(s); SeaDex source data will still be preserved.`,
     );
   }
 
@@ -1927,6 +1890,7 @@ function retainAniListCacheFallbacks(ids, existingCache, media, cache, stats) {
       retained += 1;
     } else {
       stats.unresolved += 1;
+      stats.apiUnresolved += 1;
       unresolved += 1;
     }
   }
@@ -1943,14 +1907,29 @@ function assertAniListEnrichmentSafe({ anilistResult, existingSnapshot, sourceEn
     return;
   }
 
-  if (anilistResult.stats.unresolved > 0 || anilistResult.media.size !== sourceEntryCount) {
+  if (anilistResult.stats.apiUnresolved > 0) {
     throw new Error(
-      `AniList enrichment resolved ${anilistResult.media.size}/${sourceEntryCount} active entry record(s) with ${anilistResult.stats.unresolved} unresolved; refusing to publish an incomplete snapshot.`,
+      `AniList enrichment resolved ${anilistResult.media.size}/${sourceEntryCount} active entry record(s) with ${anilistResult.stats.apiUnresolved} unresolved after API failure; refusing to publish an incomplete snapshot.`,
+    );
+  }
+
+  if (anilistResult.media.size === 0) {
+    throw new Error(
+      `AniList enrichment resolved 0/${sourceEntryCount} active entry record(s); refusing to publish an incomplete snapshot.`,
+    );
+  }
+
+  const maxAllowedAbsent = Math.min(25, Math.max(1, Math.floor(sourceEntryCount * 0.05)));
+  const missingCount = sourceEntryCount - anilistResult.media.size;
+  if (missingCount > maxAllowedAbsent) {
+    throw new Error(
+      `AniList enrichment resolved ${anilistResult.media.size}/${sourceEntryCount} active entry record(s) (${missingCount} absent, above safety limit ${maxAllowedAbsent}); refusing to publish an incomplete snapshot.`,
     );
   }
 
   const previousAniListCount = Number(existingSnapshot?.status?.counts?.anilistMedia);
-  if (Number.isInteger(previousAniListCount) && previousAniListCount > anilistResult.media.size) {
+  const expectedFloor = Math.min(previousAniListCount, sourceEntryCount);
+  if (Number.isInteger(previousAniListCount) && anilistResult.media.size < expectedFloor - maxAllowedAbsent) {
     throw new Error(
       `AniList enrichment would regress from ${previousAniListCount} previously preserved record(s) to ${anilistResult.media.size}; refusing to publish a degraded snapshot.`,
     );

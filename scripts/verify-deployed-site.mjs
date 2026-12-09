@@ -12,7 +12,7 @@ const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SITE_BUILD_BYTES = 512 * 1024;
-const REQUIRED_MANIFEST_PATHS = ["status.json", "catalog.json", "sheet.json", "sheet-workbook.json", "anilist-cache.json"];
+const REQUIRED_MANIFEST_PATHS = ["status.json", "catalog.json", "sheet-workbook.json", "anilist-cache.json"];
 
 async function main() {
   validateExpectedIdentity();
