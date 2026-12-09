@@ -1,5 +1,4 @@
 import type { EntryPayload } from "../../shared/mirror";
-import { sanitizeHexColor } from "../../shared/sheet-style-sanitizer.mjs";
 import { isSeaDexPrivateTracker, resolveSeaDexTorrentActionUrl } from "../../shared/tracker-links.mjs";
 import {
   capitalize,
@@ -11,9 +10,14 @@ import {
 } from "./format";
 import { escapeHtml, safeExternalUrl } from "./html";
 import {
+  renderActivityIcon,
   renderArrowLeftIcon,
+  renderCalendarIcon,
+  renderCalendarPlusIcon,
+  renderCalendarUpIcon,
   renderCircleAlertIcon,
   renderExternalIcon,
+  renderFormatIcon,
   renderPrivateTrackerIcon,
   renderRefreshCwIcon,
   renderSearchXIcon,
@@ -23,8 +27,6 @@ import {
 } from "./icons";
 
 const TORRENT_LINK_PROTOCOLS = new Set(["https:", "http:", "magnet:"]);
-
-const WARN_TORRENT_TAG_PATTERN = /\b(broken|incomplete|unmuxed|desync|glitch|issue|bloat)\b/i;
 
 const UPSTREAM_TRACKER_ORDER = [
   "Nyaa",
@@ -53,10 +55,6 @@ type TorrentAction = {
 export function renderEntryContent(payload: EntryPayload): string {
   const entry = payload.entry;
   const posterUrl = safeExternalUrl(entry.coverImage.extraLarge);
-  const tintColor = sanitizeHexColor(entry.coverImage.color);
-  const notesText = entry.notes?.trim() ?? "";
-  const renderedTorrents = buildTorrentCards(payload.torrents);
-  const releaseCardCount = renderedTorrents.count + (entry.theoreticalBest ? 1 : 0);
 
   return `
       ${
@@ -71,7 +69,7 @@ export function renderEntryContent(payload: EntryPayload): string {
       }
       <div class="entry-layout">
         <aside class="entry-sidebar">
-          <section class="entry-hero"${tintColor ? ` style="--entry-tint:${tintColor}"` : ""}>
+          <section class="entry-hero">
             <div class="entry-hero__poster">
               ${
                 posterUrl
@@ -86,12 +84,11 @@ export function renderEntryContent(payload: EntryPayload): string {
                   ? `<h2>${escapeHtml(entry.titles.userPreferred)}</h2>`
                   : ""
               }
-              ${renderHeroFacts(entry)}
               ${
                 entry.genres && entry.genres.length > 0
                   ? `
                   <div class="entry-genres">
-                    ${entry.genres.slice(0, 4).map((g) => `<span class="genre-chip">${escapeHtml(g)}</span>`).join("")}
+                    ${entry.genres.slice(0, 4).map(g => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
                   </div>
                 `
                   : ""
@@ -99,55 +96,66 @@ export function renderEntryContent(payload: EntryPayload): string {
             </div>
           </section>
 
-          ${renderEntryUtilityBar(entry, payload.source.originalEntryUrl)}
+          <div class="entry-meta-wrap">
+            <div class="entry-meta-row">
+              <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season)) + " " : ""}${entry.seasonYear ?? entry.startYear ?? "Unknown"}</span>
+              <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
+            </div>
+            <div class="entry-meta-row">
+              <span title="Average Score">${renderStarIcon()} ${entry.averageScore ? `${entry.averageScore}%` : "No score"}</span>
+              <span title="Status">${entry.status ? escapeHtml(capitalize(entry.status.toLowerCase())) : "Unknown"} ${renderActivityIcon()}</span>
+            </div>
+            <div class="entry-meta-row">
+              <span title="Created on">${renderCalendarPlusIcon()} ${formatDate(entry.sourceCreatedAt)}</span>
+              <span title="Updated on">${formatDate(entry.sourceUpdatedAt)} ${renderCalendarUpIcon()}</span>
+            </div>
+          </div>
 
           ${entry.comparisonLinks.length ? renderComparisonsSection(entry.comparisonLinks) : ""}
+
+          <hr class="section-rule" />
+
+          <section class="sidebar-section">
+            <h3>Links</h3>
+            <div class="sidebar-stack sidebar-stack--links">
+              ${renderExternalSiteLink(payload.source.originalEntryUrl, "/favicon.png", "SeaDex")}
+              <a class="comparison-link comparison-link--secondary" href="https://anilist.co/anime/${entry.alId}" target="_blank" rel="noreferrer">
+                <img src="/anilist.svg" alt="AniList" />
+                <span>AniList</span>
+              </a>
+            </div>
+          </section>
         </aside>
 
         <section class="entry-main">
           <section class="content-section">
-            <div class="section-head">
-              <h2>Torrents</h2>
-              ${
-                releaseCardCount > 0
-                  ? `<span class="section-head__count">${releaseCardCount} ${releaseCardCount === 1 ? "release" : "releases"}</span>`
-                  : ""
-              }
-            </div>
+            <h2>Torrents</h2>
             <div class="torrent-grid">
               ${
                 entry.theoreticalBest
                   ? `
                     <article class="torrent-card torrent-card--theoretical">
                       <div class="torrent-card__header">
-                        <div class="torrent-card__title-group">
-                          <h3>${escapeHtml(entry.theoreticalBest)}</h3>
-                          <span class="release-badge release-badge--best">Best</span>
-                        </div>
+                        <h3>${escapeHtml(entry.theoreticalBest)}</h3>
                       </div>
-                      <div class="torrent-card__tags">
+                      <div class="torrent-card__badges">
                         <span class="pill pill--warn">Unmuxed</span>
+                        <span class="pill pill--best">Best</span>
                       </div>
                     </article>
                   `
                   : ""
               }
-              ${renderedTorrents.html}
+              ${renderTorrentCards(payload.torrents)}
             </div>
           </section>
 
-          ${
-            notesText
-              ? `
-                <section class="content-section">
-                  <div class="section-head">
-                    <h2>Notes</h2>
-                  </div>
-                  <div class="entry-notes">${escapeHtml(notesText)}</div>
-                </section>
-              `
-              : ""
-          }
+          <hr class="section-divider" />
+
+          <section class="content-section">
+            <h2>Notes</h2>
+            <div class="entry-notes">${escapeHtml(entry.notes || "No notes were included for this entry.")}</div>
+          </section>
 
           ${renderRelationsSection(entry.relations)}
         </section>
@@ -155,70 +163,23 @@ export function renderEntryContent(payload: EntryPayload): string {
   `;
 }
 
-function renderHeroFacts(entry: EntryPayload["entry"]): string {
-  const facts: string[] = [];
-
-  const year = entry.seasonYear ?? entry.startYear;
-  if (entry.season && year) {
-    facts.push(`<span>${escapeHtml(`${capitalize(entry.season.toLowerCase())} ${year}`)}</span>`);
-  } else if (year) {
-    facts.push(`<span>${year}</span>`);
-  }
-
-  facts.push(`<span>${escapeHtml(formatSeriesLabel(entry))}</span>`);
-
-  if (entry.status) {
-    facts.push(`<span>${escapeHtml(capitalize(entry.status.toLowerCase().replaceAll("_", " ")))}</span>`);
-  }
-
-  if (entry.averageScore) {
-    facts.push(`<span class="entry-hero__score">${renderStarIcon()}<span>${entry.averageScore}%</span></span>`);
-  }
-
-  return `<div class="entry-hero__facts">${facts.join("")}</div>`;
-}
-
-function renderEntryUtilityBar(entry: EntryPayload["entry"], originalEntryUrl: string): string {
-  const upstreamUrl = safeExternalUrl(originalEntryUrl);
-  const links: string[] = [];
-  if (upstreamUrl) {
-    links.push(`
-      <a class="entry-util-bar__link" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">
-        <img src="/favicon.png" alt="" />
-        <span>SeaDex</span>
-      </a>
-    `);
-  }
-  links.push(`
-    <a class="entry-util-bar__link" href="https://anilist.co/anime/${entry.alId}" target="_blank" rel="noreferrer">
-      <img src="/anilist.svg" alt="" />
-      <span>AniList</span>
-    </a>
-  `);
-
-  const updatedLabel = entry.sourceUpdatedAt ? formatDate(entry.sourceUpdatedAt) : null;
-  const createdLabel = entry.sourceCreatedAt ? formatDate(entry.sourceCreatedAt) : null;
-  const dateTitle =
-    createdLabel && createdLabel !== "Unknown" && createdLabel !== updatedLabel
-      ? ` title="Added ${escapeHtml(createdLabel)}"`
-      : "";
-  const dateHtml =
-    updatedLabel && updatedLabel !== "Unknown"
-      ? `<span class="entry-util-bar__date"${dateTitle}>Updated ${escapeHtml(updatedLabel)}</span>`
-      : "";
-
-  return `
-    <div class="entry-util-bar">
-      <nav class="entry-util-bar__links" aria-label="External links">${links.join("")}</nav>
-      ${dateHtml}
-    </div>
-  `;
-}
-
 export function renderEntryLoading(): string {
   const skeletonBlock = (extraClass: string) => `<div class="skeleton-block ${extraClass}"></div>`;
+  const metaRows = [0, 1, 2]
+    .map(
+      () => `
+        <div class="entry-skeleton__meta-row">
+          ${skeletonBlock("skeleton-line skeleton-line--meta")}
+          ${skeletonBlock("skeleton-line skeleton-line--meta")}
+        </div>
+      `,
+    )
+    .join("");
   const chips = [0, 1, 2]
     .map(() => skeletonBlock("skeleton-chip"))
+    .join("");
+  const links = [0, 1]
+    .map(() => skeletonBlock("skeleton-link"))
     .join("");
   const torrentCards = [0, 1, 2, 3]
     .map(
@@ -246,9 +207,8 @@ export function renderEntryLoading(): string {
             ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
           </div>
           <div class="entry-skeleton__chips">${chips}</div>
-          <div class="entry-skeleton__meta">
-            ${skeletonBlock("skeleton-line skeleton-line--meta")}
-          </div>
+          <div class="entry-skeleton__meta">${metaRows}</div>
+          <div class="entry-skeleton__links">${links}</div>
         </aside>
         <section class="entry-main entry-skeleton__main">
           ${skeletonBlock("skeleton-line skeleton-heading")}
@@ -271,11 +231,9 @@ function renderComparisonsSection(links: string[]) {
   }
 
   return `
+    <hr class="section-rule" />
     <section class="sidebar-section">
-      <div class="section-head">
-        <h3>Comparisons</h3>
-        ${validLinks.length > 1 ? `<span class="section-head__count">${validLinks.length}</span>` : ""}
-      </div>
+      <h3>Comparisons</h3>
       <div class="comparison-list">
         ${validLinks
           .map((link) => {
@@ -296,23 +254,22 @@ function renderComparisonsSection(links: string[]) {
   `;
 }
 
-function buildTorrentCards(torrents: EntryPayload["torrents"]): { html: string; count: number } {
+function renderTorrentCards(torrents: EntryPayload["torrents"]): string {
   if (!torrents || torrents.length === 0) {
-    return { html: "", count: 0 };
+    return "";
   }
 
   const groups = groupTorrentsLikeUpstream(torrents);
-  const bestGroups = groups.filter((group) => group.best.length > 0);
-  const altGroups = groups.filter((group) => group.alt.length > 0);
+  const bestCards = groups
+    .filter((group) => group.best.length > 0)
+    .map((group) => renderTorrentCard(group.releaseGroupLabel, group.best))
+    .join("");
+  const altCards = groups
+    .filter((group) => group.alt.length > 0)
+    .map((group) => renderTorrentCard(group.releaseGroupLabel, group.alt))
+    .join("");
 
-  const html =
-    bestGroups.map((group) => renderTorrentCard(group.releaseGroupLabel, group.best)).join("") +
-    altGroups.map((group) => renderTorrentCard(group.releaseGroupLabel, group.alt)).join("");
-
-  return {
-    html,
-    count: bestGroups.length + altGroups.length,
-  };
+  return bestCards + altCards;
 }
 
 function renderTorrentCard(groupName: string, torrents: EntryPayload["torrents"]): string {
@@ -321,34 +278,24 @@ function renderTorrentCard(groupName: string, torrents: EntryPayload["torrents"]
     ? `<p class="torrent-card-sizes">${summary.sizes.map((size) => `<span>${escapeHtml(size)}</span>`).join("")}</p>`
     : "";
 
-  const extraTagsHtml = [
-    summary.dualAudio ? `<span class="pill pill--audio">Dual Audio</span>` : "",
-    ...summary.tags.map((tag) => `<span class="pill ${torrentTagPillClass(tag)}">${escapeHtml(tag)}</span>`),
-  ]
-    .filter(Boolean)
-    .join("");
-
   return `
     <article class="torrent-card">
       <div class="torrent-card__header">
-        <div class="torrent-card__title-group">
-          <h3>${escapeHtml(groupName)}</h3>
-          <span class="release-badge ${summary.isBest ? "release-badge--best" : "release-badge--alt"}">${summary.isBest ? "Best" : "Alt"}</span>
-        </div>
+        <h3>${escapeHtml(groupName)}</h3>
         ${sizesHtml}
       </div>
 
-      ${extraTagsHtml ? `<div class="torrent-card__tags">${extraTagsHtml}</div>` : ""}
+      <div class="torrent-card__badges">
+        <span class="pill ${summary.isBest ? "pill--best" : "pill--alt"}">${summary.isBest ? "Best" : "Alt"}</span>
+        ${summary.dualAudio ? `<span class="pill pill--audio">Dual Audio</span>` : ""}
+        ${summary.tags.map((tag) => `<span class="pill pill--tag">${escapeHtml(tag)}</span>`).join("")}
+      </div>
 
       <div class="torrent-card__actions">
         ${renderTorrentActionGroups(torrents)}
       </div>
     </article>
   `;
-}
-
-function torrentTagPillClass(tag: string): string {
-  return WARN_TORRENT_TAG_PATTERN.test(tag) ? "pill--warn" : "pill--neutral";
 }
 
 function renderTorrentActionGroups(torrents: EntryPayload["torrents"]): string {
@@ -533,13 +480,11 @@ function summarizeTorrentCard(torrents: EntryPayload["torrents"]) {
     }
   }
 
-  const uniqueSizes = [...new Set([...trackerSizes.values()].map((size) => formatBytes(size)))];
-
   return {
     isBest,
     dualAudio,
     tags: [...tags].slice(0, 4),
-    sizes: uniqueSizes,
+    sizes: [...trackerSizes.values()].map((size) => formatBytes(size)),
   };
 }
 
@@ -572,8 +517,9 @@ function groupTorrentsLikeUpstream(torrents: EntryPayload["torrents"]) {
 }
 
 function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
-  const validRelations = relations.filter((relation) => relation.node?.id && relation.node.title).slice(0, 12);
-  const relationCards = validRelations
+  const relationCards = relations
+    .filter((relation) => relation.node?.id && relation.node.title)
+    .slice(0, 12)
     .map((relation) => {
       const node = relation.node!;
       const title = node.title?.english ?? node.title?.userPreferred ?? String(node.id);
@@ -607,15 +553,26 @@ function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
   }
 
   return `
-    <section class="content-section content-section--relations">
-      <div class="section-head">
-        <h2>Relations</h2>
-        <span class="section-head__count">${validRelations.length}</span>
-      </div>
+    <hr class="section-divider" />
+    <section class="content-section">
+      <h2>Relations</h2>
       <div class="relation-list">
         ${relationCards}
       </div>
     </section>
+  `;
+}
+
+function renderExternalSiteLink(urlValue: string, iconSrc: string, label: string) {
+  const url = safeExternalUrl(urlValue);
+  if (!url) {
+    return "";
+  }
+  return `
+    <a class="comparison-link comparison-link--secondary" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">
+      <img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(label)}" />
+      <span>${escapeHtml(label)}</span>
+    </a>
   `;
 }
 

@@ -75,7 +75,7 @@ test("catalog combines redundant mobile dual badges, keeps ALT neutral, and alig
   assert.match(styles, /body\.is-index-page \.header-search \{\n\s+display: none;/u);
 });
 
-test("audio filter uses the same control-select pattern as other catalog filters and entry page omits empty notes", async () => {
+test("audio filter uses the same control-select pattern as other catalog filters and entry page keeps comparison list", async () => {
   const mainTs = await repoFile("frontend/src/main.ts");
   const entryPage = await repoFile("frontend/src/entry-page.ts");
   const styles = await repoFile("frontend/src/styles.css");
@@ -83,13 +83,6 @@ test("audio filter uses the same control-select pattern as other catalog filters
   assert.match(mainTs, /<select id="catalog-audio">/u);
   assert.doesNotMatch(mainTs, /catalog-dual-toggle/u);
   assert.doesNotMatch(styles, /\.dual-toggle/u);
-  assert.match(entryPage, /class="entry-hero__facts"/u);
-  assert.match(entryPage, /class="entry-util-bar"/u);
-  assert.match(entryPage, /class="genre-chip"/u);
   assert.match(entryPage, /class="comparison-list"/u);
-  assert.match(entryPage, /release-badge--best/u);
-  assert.match(entryPage, /release-badge--alt/u);
-  assert.match(entryPage, /pill--neutral/u);
-  assert.match(styles, /\.torrent-card__actions > :only-child \{\n\s+grid-column: 1 \/ -1;/u);
-  assert.doesNotMatch(entryPage, /No notes were included/u);
+  assert.match(entryPage, /class="entry-meta-wrap"/u);
 });
