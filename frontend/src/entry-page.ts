@@ -23,6 +23,8 @@ import {
 
 const TORRENT_LINK_PROTOCOLS = new Set(["https:", "http:", "magnet:"]);
 
+const WARN_TORRENT_TAG_PATTERN = /\b(broken|incomplete|unmuxed|desync|glitch|issue|bloat)\b/i;
+
 const UPSTREAM_TRACKER_ORDER = [
   "Nyaa",
   "AB",
@@ -92,9 +94,7 @@ export function renderEntryContent(payload: EntryPayload): string {
             </div>
           </section>
 
-          ${renderEntryMeta(entry)}
-
-          ${renderSourceLinksBar(payload.source.originalEntryUrl, entry.alId)}
+          ${renderEntryMeta(entry, payload.source.originalEntryUrl)}
 
           ${entry.comparisonLinks.length ? renderComparisonsSection(entry.comparisonLinks) : ""}
         </aside>
@@ -139,7 +139,7 @@ export function renderEntryContent(payload: EntryPayload): string {
   `;
 }
 
-function renderEntryMeta(entry: EntryPayload["entry"]): string {
+function renderEntryMeta(entry: EntryPayload["entry"], originalEntryUrl: string): string {
   const facts: string[] = [];
 
   const year = entry.seasonYear ?? entry.startYear;
@@ -159,48 +159,43 @@ function renderEntryMeta(entry: EntryPayload["entry"]): string {
     facts.push(`<span class="entry-meta__score">${renderStarIcon()}<span>${entry.averageScore}%</span></span>`);
   }
 
+  const upstreamUrl = safeExternalUrl(originalEntryUrl);
+  const links: string[] = [];
+  if (upstreamUrl) {
+    links.push(`
+      <a class="entry-meta__link" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">
+        <img src="/favicon.png" alt="" />
+        <span>SeaDex</span>
+      </a>
+    `);
+  }
+  links.push(`
+    <a class="entry-meta__link" href="https://anilist.co/anime/${entry.alId}" target="_blank" rel="noreferrer">
+      <img src="/anilist.svg" alt="" />
+      <span>AniList</span>
+    </a>
+  `);
+
   const updatedLabel = entry.sourceUpdatedAt ? formatDate(entry.sourceUpdatedAt) : null;
   const createdLabel = entry.sourceCreatedAt ? formatDate(entry.sourceCreatedAt) : null;
-  const dates: string[] = [];
-
-  if (updatedLabel && updatedLabel !== "Unknown") {
-    dates.push(`<span>Updated ${escapeHtml(updatedLabel)}</span>`);
-  }
-  if (createdLabel && createdLabel !== "Unknown" && createdLabel !== updatedLabel) {
-    dates.push(`<span>Added ${escapeHtml(createdLabel)}</span>`);
-  }
+  const dateTitle =
+    createdLabel && createdLabel !== "Unknown" && createdLabel !== updatedLabel
+      ? ` title="Added ${escapeHtml(createdLabel)}"`
+      : "";
+  const dateHtml =
+    updatedLabel && updatedLabel !== "Unknown"
+      ? `<span class="entry-meta__date"${dateTitle}>Updated ${escapeHtml(updatedLabel)}</span>`
+      : "";
 
   return `
     <section class="entry-meta" aria-label="Entry details">
       <div class="entry-meta__facts">${facts.join("")}</div>
-      ${dates.length > 0 ? `<div class="entry-meta__dates">${dates.join("")}</div>` : ""}
+      <div class="entry-meta__foot">
+        <nav class="entry-meta__links" aria-label="External links">${links.join("")}</nav>
+        ${dateHtml}
+      </div>
     </section>
   `;
-}
-
-function renderSourceLinksBar(originalEntryUrl: string, alId: number): string {
-  const upstreamUrl = safeExternalUrl(originalEntryUrl);
-  const items: string[] = [];
-
-  if (upstreamUrl) {
-    items.push(`
-      <a class="entry-source-bar__item" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">
-        <img src="/favicon.png" alt="" />
-        <span>SeaDex</span>
-        <span class="entry-source-bar__arrow" aria-hidden="true">${renderExternalIcon()}</span>
-      </a>
-    `);
-  }
-
-  items.push(`
-    <a class="entry-source-bar__item" href="https://anilist.co/anime/${alId}" target="_blank" rel="noreferrer">
-      <img src="/anilist.svg" alt="" />
-      <span>AniList</span>
-      <span class="entry-source-bar__arrow" aria-hidden="true">${renderExternalIcon()}</span>
-    </a>
-  `);
-
-  return `<nav class="entry-source-bar" aria-label="External links">${items.join("")}</nav>`;
 }
 
 export function renderEntryLoading(): string {
@@ -238,7 +233,6 @@ export function renderEntryLoading(): string {
             ${skeletonBlock("skeleton-line skeleton-line--meta")}
             ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
           </div>
-          ${skeletonBlock("skeleton-link")}
         </aside>
         <section class="entry-main entry-skeleton__main">
           ${skeletonBlock("skeleton-line skeleton-heading")}
@@ -317,7 +311,7 @@ function renderTorrentCard(groupName: string, torrents: EntryPayload["torrents"]
       <div class="torrent-card__badges">
         <span class="pill ${summary.isBest ? "pill--best" : "pill--alt"}">${summary.isBest ? "Best" : "Alt"}</span>
         ${summary.dualAudio ? `<span class="pill pill--audio">Dual Audio</span>` : ""}
-        ${summary.tags.map((tag) => `<span class="pill pill--tag">${escapeHtml(tag)}</span>`).join("")}
+        ${summary.tags.map((tag) => `<span class="pill ${torrentTagPillClass(tag)}">${escapeHtml(tag)}</span>`).join("")}
       </div>
 
       <div class="torrent-card__actions">
@@ -325,6 +319,10 @@ function renderTorrentCard(groupName: string, torrents: EntryPayload["torrents"]
       </div>
     </article>
   `;
+}
+
+function torrentTagPillClass(tag: string): string {
+  return WARN_TORRENT_TAG_PATTERN.test(tag) ? "pill--warn" : "pill--neutral";
 }
 
 function renderTorrentActionGroups(torrents: EntryPayload["torrents"]): string {
@@ -509,11 +507,13 @@ function summarizeTorrentCard(torrents: EntryPayload["torrents"]) {
     }
   }
 
+  const uniqueSizes = [...new Set([...trackerSizes.values()].map((size) => formatBytes(size)))];
+
   return {
     isBest,
     dualAudio,
     tags: [...tags].slice(0, 4),
-    sizes: [...trackerSizes.values()].map((size) => formatBytes(size)),
+    sizes: uniqueSizes,
   };
 }
 

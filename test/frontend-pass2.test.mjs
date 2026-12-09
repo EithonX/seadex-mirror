@@ -84,8 +84,11 @@ test("audio filter uses the same control-select pattern as other catalog filters
   assert.doesNotMatch(mainTs, /catalog-dual-toggle/u);
   assert.doesNotMatch(styles, /\.dual-toggle/u);
   assert.match(entryPage, /<section class="entry-meta"/u);
-  assert.match(entryPage, /<nav class="entry-source-bar"/u);
+  assert.match(entryPage, /class="entry-meta__foot"/u);
+  assert.doesNotMatch(entryPage, /entry-source-bar/u);
   assert.doesNotMatch(entryPage, /<dl class="entry-stats">/u);
   assert.match(entryPage, /class="comparison-list"/u);
+  assert.match(entryPage, /pill--neutral/u);
+  assert.match(styles, /\.torrent-card__actions > :only-child \{\n\s+grid-column: 1 \/ -1;/u);
   assert.doesNotMatch(entryPage, /No notes were included/u);
 });
