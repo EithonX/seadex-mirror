@@ -20,6 +20,12 @@ on:
         required: false
         type: boolean
         default: false
+    inputs:
+      force_deploy:
+        description: Force a fresh deployment even when production output is unchanged.
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: seadex-production-publish
@@ -159,7 +165,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ github.token }}
-          wranglerVersion: "4.158.0"
+          wranglerVersion: "4.172.1"
           command: >-
             pages deploy dist
             --project-name=${{ env.CLOUDFLARE_PAGES_PROJECT_NAME }}

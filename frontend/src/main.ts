@@ -1152,7 +1152,10 @@ async function renderEntry(alId: number, navId: number) {
       return;
     }
 
-    if (isNotFoundForUrl(error, entryUrl)) {
+    if (await isMissingEntryInSnapshot(error, entryUrl, alId)) {
+      if (navId !== activeNavId) {
+        return;
+      }
       setDocumentMeta("Entry Not Found | SeaDex Mirror");
       setMainView("page page--error", renderEntryNotFound(alId));
       return;
@@ -1320,11 +1323,20 @@ function wireSearchDialog(): () => void {
   input.addEventListener("input", debounce(() => void updateResults(), 80));
 
   window.addEventListener("keydown", (event: KeyboardEvent) => {
-    const isSearchShortcut =
-      (event.key === "/" && !isTypingTarget(event.target)) ||
-      ((event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey));
+    const isModifierSearch = (event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey);
+    const isSlashSearch = event.key === "/" && !isTypingTarget(event.target);
 
-    if (isSearchShortcut && !isOpen) {
+    if (isModifierSearch) {
+      event.preventDefault();
+      if (isOpen) {
+        closeDialog();
+      } else {
+        void openDialog();
+      }
+      return;
+    }
+
+    if (isSlashSearch && !isOpen) {
       event.preventDefault();
       void openDialog();
       return;
@@ -2017,8 +2029,24 @@ function isMirrorDataMissingError(error: unknown) {
   );
 }
 
-function isNotFoundForUrl(error: unknown, expectedUrl: string) {
-  return error instanceof HttpStatusError && error.status === 404 && error.url === expectedUrl;
+async function isMissingEntryInSnapshot(error: unknown, expectedUrl: string, alId: number): Promise<boolean> {
+  if (error instanceof HttpStatusError && error.status === 404 && error.url === expectedUrl) {
+    return true;
+  }
+
+  // Static hosts rewrite unknown paths to index.html (HTTP 200 text/html), which
+  // surfaces here as MirrorDataMissingError. Cross-check catalog.json so bogus IDs
+  // render 404 instead of a false maintenance banner.
+  if (error instanceof MirrorDataMissingError && error.url === expectedUrl) {
+    try {
+      const catalog = resolvedCatalog ?? (await getCatalog());
+      return !catalog.items.some((item) => item.alId === alId);
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 function applySavedTheme() {

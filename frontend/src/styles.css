@@ -2089,6 +2089,10 @@ img {
   grid-template-columns: 1fr 1fr;
 }
 
+.torrent-card__actions > :only-child {
+  grid-column: 1 / -1;
+}
+
 .torrent-button {
   display: inline-flex;
   align-items: center;
