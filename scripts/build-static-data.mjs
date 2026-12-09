@@ -67,7 +67,7 @@ const ANILIST_MEDIA_QUERY = `
         sort:START_DATE_DESC
       ){
         id
-        title{userPreferred english}
+        title{userPreferred romaji english native}
         coverImage{extraLarge color}
         season
         seasonYear
@@ -83,7 +83,7 @@ const ANILIST_MEDIA_QUERY = `
             relationType
             node{
               id
-              title{userPreferred english}
+              title{userPreferred romaji english native}
               coverImage{extraLarge color}
               seasonYear
               startDate{year}
@@ -679,9 +679,19 @@ function hasAniListRefreshDue(existingCache, ids, ttlHours, forceRefresh) {
   return ids.some((id) => !isFreshCacheRecord(existingCache.get(id), cutoff));
 }
 
+function hasRequiredAniListTitleFields(media) {
+  const title = media?.title;
+  return Boolean(title && typeof title === "object" && Object.hasOwn(title, "romaji"));
+}
+
 function isFreshCacheRecord(record, cutoffMs) {
   const fetchedMs = Date.parse(record?.fetchedAt ?? "");
-  return Boolean(record?.media && Number.isFinite(fetchedMs) && fetchedMs >= cutoffMs);
+  return Boolean(
+    record?.media &&
+      hasRequiredAniListTitleFields(record.media) &&
+      Number.isFinite(fetchedMs) &&
+      fetchedMs >= cutoffMs,
+  );
 }
 
 function warnAniListCredentialMode(accessToken, clientId, clientSecret) {
@@ -1689,17 +1699,25 @@ function formatWorkbookDate(value) {
 }
 
 function buildTitles(alId, media) {
+  const romaji = media?.title?.romaji ?? null;
+  const english = media?.title?.english ?? null;
+  const native = media?.title?.native ?? null;
+  const userPreferred = romaji ?? media?.title?.userPreferred ?? null;
   return {
-    userPreferred: media?.title?.userPreferred ?? null,
-    english: media?.title?.english ?? null,
-    display: media?.title?.english ?? media?.title?.userPreferred ?? String(alId),
+    userPreferred,
+    romaji,
+    english,
+    native,
+    display: english ?? romaji ?? media?.title?.userPreferred ?? String(alId),
   };
 }
 
 function buildSearchText(entry, media) {
   return [
     media?.title?.english ?? "",
+    media?.title?.romaji ?? "",
     media?.title?.userPreferred ?? "",
+    media?.title?.native ?? "",
     entry.notes ?? "",
     entry.alID,
   ]

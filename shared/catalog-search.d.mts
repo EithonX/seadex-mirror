@@ -6,7 +6,9 @@ export type CatalogSearchableItem = {
   altGroups?: readonly string[];
   titles?: {
     english?: string | null;
+    romaji?: string | null;
     userPreferred?: string | null;
+    native?: string | null;
     display?: string | null;
   } | null;
   startYear?: number | null;

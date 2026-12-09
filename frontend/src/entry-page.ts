@@ -55,6 +55,8 @@ type TorrentAction = {
 export function renderEntryContent(payload: EntryPayload): string {
   const entry = payload.entry;
   const posterUrl = safeExternalUrl(entry.coverImage.extraLarge);
+  const primaryTitle = entry.titles.english ?? entry.titles.display;
+  const secondaryTitle = resolveSecondaryTitle(entry.titles, primaryTitle);
 
   return `
       ${
@@ -78,12 +80,8 @@ export function renderEntryContent(payload: EntryPayload): string {
               }
             </div>
             <div class="entry-hero__body">
-              <h1>${escapeHtml(entry.titles.english ?? entry.titles.display)}</h1>
-              ${
-                entry.titles.userPreferred && entry.titles.userPreferred !== entry.titles.english
-                  ? `<h2>${escapeHtml(entry.titles.userPreferred)}</h2>`
-                  : ""
-              }
+              <h1>${escapeHtml(primaryTitle)}</h1>
+              ${secondaryTitle ? `<h2>${escapeHtml(secondaryTitle)}</h2>` : ""}
               ${
                 entry.genres && entry.genres.length > 0
                   ? `
@@ -484,7 +482,7 @@ function summarizeTorrentCard(torrents: EntryPayload["torrents"]) {
     isBest,
     dualAudio,
     tags: [...tags].slice(0, 4),
-    sizes: [...trackerSizes.values()].map((size) => formatBytes(size)),
+    sizes: [...new Set([...trackerSizes.values()].map((size) => formatBytes(size)))],
   };
 }
 
@@ -522,7 +520,7 @@ function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
     .slice(0, 12)
     .map((relation) => {
       const node = relation.node!;
-      const title = node.title?.english ?? node.title?.userPreferred ?? String(node.id);
+      const title = node.title?.english ?? node.title?.romaji ?? node.title?.userPreferred ?? String(node.id);
       const posterUrl = safeExternalUrl(node.coverImage?.extraLarge);
       return `
         <a href="/${node.id}" class="relation-card">
@@ -620,6 +618,19 @@ function compareNumbers(left: number, right: number) {
 
 function compareStrings(left: string, right: string) {
   return left.localeCompare(right);
+}
+
+function resolveSecondaryTitle(
+  titles: EntryPayload["entry"]["titles"],
+  primaryTitle: string,
+): string | null {
+  for (const candidate of [titles.romaji, titles.userPreferred, titles.native]) {
+    const trimmed = candidate?.trim();
+    if (trimmed && trimmed !== primaryTitle) {
+      return trimmed;
+    }
+  }
+  return null;
 }
 
 function renderTrackerLabel(url: string) {

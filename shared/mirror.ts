@@ -76,7 +76,9 @@ export type CatalogItem = {
   hasDualAudio?: boolean;
   titles: {
     userPreferred: string | null;
+    romaji?: string | null;
     english: string | null;
+    native?: string | null;
     display: string;
   };
   coverImage: {
@@ -251,7 +253,9 @@ export type EntryPayload = {
     bestTorrentCount: number;
     titles: {
       userPreferred: string | null;
+      romaji?: string | null;
       english: string | null;
+      native?: string | null;
       display: string;
     };
     coverImage: {
@@ -271,7 +275,7 @@ export type EntryPayload = {
       relationType?: string | null;
       node?: {
         id?: number;
-        title?: { userPreferred?: string | null; english?: string | null };
+        title?: { userPreferred?: string | null; romaji?: string | null; english?: string | null; native?: string | null };
         coverImage?: { extraLarge?: string | null; color?: string | null };
         seasonYear?: number | null;
         startDate?: { year?: number | null };
@@ -493,7 +497,7 @@ function compareUpdatedThenAlIdDesc(left: CatalogIndexItem, right: CatalogIndexI
 }
 
 function catalogTitle(item: CatalogItem): string {
-  return (item.titles.english ?? item.titles.userPreferred ?? String(item.alId)).toLowerCase();
+  return (item.titles.english ?? item.titles.romaji ?? item.titles.userPreferred ?? String(item.alId)).toLowerCase();
 }
 
 function catalogFormat(item: CatalogItem): string {

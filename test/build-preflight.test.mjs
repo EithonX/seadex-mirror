@@ -46,7 +46,12 @@ function entry(alID, torrentId, options = {}) {
 function aniListMedia(id) {
   return {
     id,
-    title: { userPreferred: `Anime ${id}`, english: null },
+    title: {
+      userPreferred: `English Anime ${id}`,
+      romaji: `Romaji Anime ${id}`,
+      english: `English Anime ${id}`,
+      native: `アニメ ${id}`,
+    },
     coverImage: { extraLarge: null, color: null },
     season: null,
     seasonYear: 2026,
@@ -267,6 +272,10 @@ test("unchanged build confirms lightweight guards and skips the full SeaDex craw
   assert.deepEqual(firstEntry?.bestReleases, [{ group: "Group-torrent-1", dualAudio: false }]);
   assert.equal(secondEntry?.hasDualAudio, true);
   assert.deepEqual(secondEntry?.bestReleases, [{ group: "Group-torrent-2", dualAudio: true }]);
+  assert.equal(firstEntry?.titles?.english, "English Anime 1");
+  assert.equal(firstEntry?.titles?.romaji, "Romaji Anime 1");
+  assert.equal(firstEntry?.titles?.userPreferred, "Romaji Anime 1");
+  assert.equal(firstEntry?.titles?.native, "アニメ 1");
 
   fixture.resetCounters();
   const second = await runBuilder(args);

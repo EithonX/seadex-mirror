@@ -146,7 +146,9 @@ function getSearchDocument(item) {
 
   const titleValues = unique([
     item.titles?.english,
+    item.titles?.romaji,
     item.titles?.userPreferred,
+    item.titles?.native,
     item.titles?.display,
   ].map(normalizeCatalogSearchText).filter(Boolean));
   const titles = titleValues.map(buildVariant);
