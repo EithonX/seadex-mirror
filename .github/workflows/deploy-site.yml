@@ -20,12 +20,6 @@ on:
         required: false
         type: boolean
         default: false
-    inputs:
-      force_deploy:
-        description: Force a fresh deployment even when production output is unchanged.
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: seadex-production-publish
