@@ -1,4 +1,5 @@
 import type { EntryPayload } from "../../shared/mirror";
+import { sanitizeHexColor } from "../../shared/sheet-style-sanitizer.mjs";
 import { isSeaDexPrivateTracker, resolveSeaDexTorrentActionUrl } from "../../shared/tracker-links.mjs";
 import {
   capitalize,
@@ -52,7 +53,10 @@ type TorrentAction = {
 export function renderEntryContent(payload: EntryPayload): string {
   const entry = payload.entry;
   const posterUrl = safeExternalUrl(entry.coverImage.extraLarge);
+  const tintColor = sanitizeHexColor(entry.coverImage.color);
   const notesText = entry.notes?.trim() ?? "";
+  const renderedTorrents = buildTorrentCards(payload.torrents);
+  const releaseCardCount = renderedTorrents.count + (entry.theoreticalBest ? 1 : 0);
 
   return `
       ${
@@ -67,7 +71,7 @@ export function renderEntryContent(payload: EntryPayload): string {
       }
       <div class="entry-layout">
         <aside class="entry-sidebar">
-          <section class="entry-hero">
+          <section class="entry-hero"${tintColor ? ` style="--entry-tint:${tintColor}"` : ""}>
             <div class="entry-hero__poster">
               ${
                 posterUrl
@@ -82,11 +86,12 @@ export function renderEntryContent(payload: EntryPayload): string {
                   ? `<h2>${escapeHtml(entry.titles.userPreferred)}</h2>`
                   : ""
               }
+              ${renderHeroFacts(entry)}
               ${
                 entry.genres && entry.genres.length > 0
                   ? `
                   <div class="entry-genres">
-                    ${entry.genres.slice(0, 4).map((g) => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
+                    ${entry.genres.slice(0, 4).map((g) => `<span class="genre-chip">${escapeHtml(g)}</span>`).join("")}
                   </div>
                 `
                   : ""
@@ -94,31 +99,40 @@ export function renderEntryContent(payload: EntryPayload): string {
             </div>
           </section>
 
-          ${renderEntryMeta(entry, payload.source.originalEntryUrl)}
+          ${renderEntryUtilityBar(entry, payload.source.originalEntryUrl)}
 
           ${entry.comparisonLinks.length ? renderComparisonsSection(entry.comparisonLinks) : ""}
         </aside>
 
         <section class="entry-main">
           <section class="content-section">
-            <h2>Torrents</h2>
+            <div class="section-head">
+              <h2>Torrents</h2>
+              ${
+                releaseCardCount > 0
+                  ? `<span class="section-head__count">${releaseCardCount} ${releaseCardCount === 1 ? "release" : "releases"}</span>`
+                  : ""
+              }
+            </div>
             <div class="torrent-grid">
               ${
                 entry.theoreticalBest
                   ? `
                     <article class="torrent-card torrent-card--theoretical">
                       <div class="torrent-card__header">
-                        <h3>${escapeHtml(entry.theoreticalBest)}</h3>
+                        <div class="torrent-card__title-group">
+                          <h3>${escapeHtml(entry.theoreticalBest)}</h3>
+                          <span class="release-badge release-badge--best">Best</span>
+                        </div>
                       </div>
-                      <div class="torrent-card__badges">
+                      <div class="torrent-card__tags">
                         <span class="pill pill--warn">Unmuxed</span>
-                        <span class="pill pill--best">Best</span>
                       </div>
                     </article>
                   `
                   : ""
               }
-              ${renderTorrentCards(payload.torrents)}
+              ${renderedTorrents.html}
             </div>
           </section>
 
@@ -126,7 +140,9 @@ export function renderEntryContent(payload: EntryPayload): string {
             notesText
               ? `
                 <section class="content-section">
-                  <h2>Notes</h2>
+                  <div class="section-head">
+                    <h2>Notes</h2>
+                  </div>
                   <div class="entry-notes">${escapeHtml(notesText)}</div>
                 </section>
               `
@@ -139,7 +155,7 @@ export function renderEntryContent(payload: EntryPayload): string {
   `;
 }
 
-function renderEntryMeta(entry: EntryPayload["entry"], originalEntryUrl: string): string {
+function renderHeroFacts(entry: EntryPayload["entry"]): string {
   const facts: string[] = [];
 
   const year = entry.seasonYear ?? entry.startYear;
@@ -156,21 +172,25 @@ function renderEntryMeta(entry: EntryPayload["entry"], originalEntryUrl: string)
   }
 
   if (entry.averageScore) {
-    facts.push(`<span class="entry-meta__score">${renderStarIcon()}<span>${entry.averageScore}%</span></span>`);
+    facts.push(`<span class="entry-hero__score">${renderStarIcon()}<span>${entry.averageScore}%</span></span>`);
   }
 
+  return `<div class="entry-hero__facts">${facts.join("")}</div>`;
+}
+
+function renderEntryUtilityBar(entry: EntryPayload["entry"], originalEntryUrl: string): string {
   const upstreamUrl = safeExternalUrl(originalEntryUrl);
   const links: string[] = [];
   if (upstreamUrl) {
     links.push(`
-      <a class="entry-meta__link" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">
+      <a class="entry-util-bar__link" href="${escapeHtml(upstreamUrl)}" target="_blank" rel="noreferrer">
         <img src="/favicon.png" alt="" />
         <span>SeaDex</span>
       </a>
     `);
   }
   links.push(`
-    <a class="entry-meta__link" href="https://anilist.co/anime/${entry.alId}" target="_blank" rel="noreferrer">
+    <a class="entry-util-bar__link" href="https://anilist.co/anime/${entry.alId}" target="_blank" rel="noreferrer">
       <img src="/anilist.svg" alt="" />
       <span>AniList</span>
     </a>
@@ -184,17 +204,14 @@ function renderEntryMeta(entry: EntryPayload["entry"], originalEntryUrl: string)
       : "";
   const dateHtml =
     updatedLabel && updatedLabel !== "Unknown"
-      ? `<span class="entry-meta__date"${dateTitle}>Updated ${escapeHtml(updatedLabel)}</span>`
+      ? `<span class="entry-util-bar__date"${dateTitle}>Updated ${escapeHtml(updatedLabel)}</span>`
       : "";
 
   return `
-    <section class="entry-meta" aria-label="Entry details">
-      <div class="entry-meta__facts">${facts.join("")}</div>
-      <div class="entry-meta__foot">
-        <nav class="entry-meta__links" aria-label="External links">${links.join("")}</nav>
-        ${dateHtml}
-      </div>
-    </section>
+    <div class="entry-util-bar">
+      <nav class="entry-util-bar__links" aria-label="External links">${links.join("")}</nav>
+      ${dateHtml}
+    </div>
   `;
 }
 
@@ -231,7 +248,6 @@ export function renderEntryLoading(): string {
           <div class="entry-skeleton__chips">${chips}</div>
           <div class="entry-skeleton__meta">
             ${skeletonBlock("skeleton-line skeleton-line--meta")}
-            ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
           </div>
         </aside>
         <section class="entry-main entry-skeleton__main">
@@ -256,7 +272,10 @@ function renderComparisonsSection(links: string[]) {
 
   return `
     <section class="sidebar-section">
-      <h3>Comparisons</h3>
+      <div class="section-head">
+        <h3>Comparisons</h3>
+        ${validLinks.length > 1 ? `<span class="section-head__count">${validLinks.length}</span>` : ""}
+      </div>
       <div class="comparison-list">
         ${validLinks
           .map((link) => {
@@ -277,22 +296,23 @@ function renderComparisonsSection(links: string[]) {
   `;
 }
 
-function renderTorrentCards(torrents: EntryPayload["torrents"]): string {
+function buildTorrentCards(torrents: EntryPayload["torrents"]): { html: string; count: number } {
   if (!torrents || torrents.length === 0) {
-    return "";
+    return { html: "", count: 0 };
   }
 
   const groups = groupTorrentsLikeUpstream(torrents);
-  const bestCards = groups
-    .filter((group) => group.best.length > 0)
-    .map((group) => renderTorrentCard(group.releaseGroupLabel, group.best))
-    .join("");
-  const altCards = groups
-    .filter((group) => group.alt.length > 0)
-    .map((group) => renderTorrentCard(group.releaseGroupLabel, group.alt))
-    .join("");
+  const bestGroups = groups.filter((group) => group.best.length > 0);
+  const altGroups = groups.filter((group) => group.alt.length > 0);
 
-  return bestCards + altCards;
+  const html =
+    bestGroups.map((group) => renderTorrentCard(group.releaseGroupLabel, group.best)).join("") +
+    altGroups.map((group) => renderTorrentCard(group.releaseGroupLabel, group.alt)).join("");
+
+  return {
+    html,
+    count: bestGroups.length + altGroups.length,
+  };
 }
 
 function renderTorrentCard(groupName: string, torrents: EntryPayload["torrents"]): string {
@@ -301,18 +321,24 @@ function renderTorrentCard(groupName: string, torrents: EntryPayload["torrents"]
     ? `<p class="torrent-card-sizes">${summary.sizes.map((size) => `<span>${escapeHtml(size)}</span>`).join("")}</p>`
     : "";
 
+  const extraTagsHtml = [
+    summary.dualAudio ? `<span class="pill pill--audio">Dual Audio</span>` : "",
+    ...summary.tags.map((tag) => `<span class="pill ${torrentTagPillClass(tag)}">${escapeHtml(tag)}</span>`),
+  ]
+    .filter(Boolean)
+    .join("");
+
   return `
     <article class="torrent-card">
       <div class="torrent-card__header">
-        <h3>${escapeHtml(groupName)}</h3>
+        <div class="torrent-card__title-group">
+          <h3>${escapeHtml(groupName)}</h3>
+          <span class="release-badge ${summary.isBest ? "release-badge--best" : "release-badge--alt"}">${summary.isBest ? "Best" : "Alt"}</span>
+        </div>
         ${sizesHtml}
       </div>
 
-      <div class="torrent-card__badges">
-        <span class="pill ${summary.isBest ? "pill--best" : "pill--alt"}">${summary.isBest ? "Best" : "Alt"}</span>
-        ${summary.dualAudio ? `<span class="pill pill--audio">Dual Audio</span>` : ""}
-        ${summary.tags.map((tag) => `<span class="pill ${torrentTagPillClass(tag)}">${escapeHtml(tag)}</span>`).join("")}
-      </div>
+      ${extraTagsHtml ? `<div class="torrent-card__tags">${extraTagsHtml}</div>` : ""}
 
       <div class="torrent-card__actions">
         ${renderTorrentActionGroups(torrents)}
@@ -546,9 +572,8 @@ function groupTorrentsLikeUpstream(torrents: EntryPayload["torrents"]) {
 }
 
 function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
-  const relationCards = relations
-    .filter((relation) => relation.node?.id && relation.node.title)
-    .slice(0, 12)
+  const validRelations = relations.filter((relation) => relation.node?.id && relation.node.title).slice(0, 12);
+  const relationCards = validRelations
     .map((relation) => {
       const node = relation.node!;
       const title = node.title?.english ?? node.title?.userPreferred ?? String(node.id);
@@ -583,7 +608,10 @@ function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
 
   return `
     <section class="content-section content-section--relations">
-      <h2>Relations</h2>
+      <div class="section-head">
+        <h2>Relations</h2>
+        <span class="section-head__count">${validRelations.length}</span>
+      </div>
       <div class="relation-list">
         ${relationCards}
       </div>
