@@ -131,6 +131,11 @@ async function main() {
     "Sheet workbook URL",
   );
   const outputDir = resolve(args.out ?? DEFAULT_OUTPUT_DIR);
+  const anilistCacheFile = args.anilistCacheFile
+    ? resolve(args.anilistCacheFile)
+    : args.out
+      ? ""
+      : resolve("tmp/anilist-cache.json");
   const reportPath = args.report ? resolve(args.report) : "";
   const force = args.force === "true";
   const refreshAniList = args.refreshAniList === "true";
@@ -262,6 +267,9 @@ async function main() {
     );
   }
 
+  const checkpointAniListCache = await loadAniListCheckpoint(anilistCacheFile);
+  const seedAniListCache = mergeAniListCaches(existingSnapshot?.aniListCache ?? new Map(), checkpointAniListCache);
+
   logStep(
     `Resolving AniList metadata for ${sourceSnapshot.entries.length} entries in batches of ${anilistBatchSize} with ${anilistDelayMs}ms pacing...`,
   );
@@ -272,9 +280,10 @@ async function main() {
     anilistDelayMs,
     retryLimit,
     anilistAccessToken,
-    existingSnapshot?.aniListCache ?? new Map(),
+    seedAniListCache,
     refreshAniList,
     anilistCacheTtlHours,
+    anilistCacheFile,
   );
   logStep(
     `AniList metadata ready for ${anilistResult.media.size} entries (${anilistResult.stats.reusedFresh} fresh cache, ${anilistResult.stats.fetched} refreshed, ${anilistResult.stats.staleFallback} stale fallback).`,
@@ -1702,6 +1711,8 @@ function buildTitles(alId, media) {
   const romaji = media?.title?.romaji ?? null;
   const english = media?.title?.english ?? null;
   const native = media?.title?.native ?? null;
+  // Prefer romaji over AniList's account-dependent userPreferred so authenticated
+  // CI builds with English-preference tokens never erase the Japanese title.
   const userPreferred = romaji ?? media?.title?.userPreferred ?? null;
   return {
     userPreferred,
@@ -1802,6 +1813,7 @@ async function fetchAniListSnapshot(
   existingCache,
   refreshAniList,
   cacheTtlHours,
+  checkpointFile = "",
 ) {
   const media = new Map();
   // Rebuild cache strictly from active SeaDex IDs so removed entries cannot accumulate.
@@ -1910,6 +1922,10 @@ async function fetchAniListSnapshot(
       `AniList batch ${index + 1}/${batches.length} finished (${returnedById.size} fetched, ${media.size} total resolved).`,
     );
 
+    if (checkpointFile && returnedById.size > 0 && ((index + 1) % 5 === 0 || index === batches.length - 1)) {
+      await saveAniListCheckpoint(checkpointFile, mergeAniListCaches(existingCache, cache));
+    }
+
     if (!batchSucceeded && isTerminalAniListAvailabilityError(requestError) && index < batches.length - 1) {
       const remainingIds = batches.slice(index + 1).flat();
       const fallback = retainAniListCacheFallbacks(remainingIds, existingCache, media, cache, stats);
@@ -1930,7 +1946,67 @@ async function fetchAniListSnapshot(
     );
   }
 
+  if (checkpointFile && stats.fetched > 0) {
+    await saveAniListCheckpoint(checkpointFile, cache);
+  }
+
   return { media, cache, stats };
+}
+
+async function loadAniListCheckpoint(filePath) {
+  if (!filePath) {
+    return new Map();
+  }
+  try {
+    const payload = JSON.parse(await readFile(filePath, "utf8"));
+    return buildAniListCacheMap(payload);
+  } catch {
+    return new Map();
+  }
+}
+
+async function saveAniListCheckpoint(filePath, cacheMap) {
+  if (!filePath || cacheMap.size === 0) {
+    return;
+  }
+  try {
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeJson(filePath, {
+      schemaVersion: 2,
+      generatedAt: new Date().toISOString(),
+      items: [...cacheMap.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, record]) => ({
+          fetchedAt: record.fetchedAt,
+          media: record.media,
+        })),
+    });
+  } catch (error) {
+    console.warn(`${PROGRESS_PREFIX} Could not save AniList checkpoint ${filePath}: ${errorMessage(error)}`);
+  }
+}
+
+function mergeAniListCaches(primary, secondary) {
+  const merged = new Map(primary);
+  for (const [id, candidate] of secondary.entries()) {
+    const current = merged.get(id);
+    if (!current) {
+      merged.set(id, candidate);
+      continue;
+    }
+    const candidateComplete = hasRequiredAniListTitleFields(candidate.media);
+    const currentComplete = hasRequiredAniListTitleFields(current.media);
+    if (candidateComplete !== currentComplete) {
+      if (candidateComplete) {
+        merged.set(id, candidate);
+      }
+      continue;
+    }
+    if (Date.parse(candidate.fetchedAt) > Date.parse(current.fetchedAt)) {
+      merged.set(id, candidate);
+    }
+  }
+  return merged;
 }
 
 function retainAniListCacheFallbacks(ids, existingCache, media, cache, stats) {
