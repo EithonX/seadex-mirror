@@ -14,6 +14,12 @@ on:
       - "tsconfig*.json"
       - "vite.config.mjs"
   workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: Force a fresh deployment even when production output is unchanged.
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: seadex-production-publish
@@ -98,10 +104,14 @@ jobs:
         shell: bash
         env:
           SITE_BASE_URL: ${{ format('https://{0}.pages.dev', secrets.CLOUDFLARE_PAGES_PROJECT_NAME || vars.CLOUDFLARE_PAGES_PROJECT_NAME || 'seadex') }}
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy }}
         run: |
           set -euo pipefail
           node scripts/check-site-deployment.mjs --report .site-deploy-report.json
           deploy="$(node -e "const fs=require('fs'); const r=JSON.parse(fs.readFileSync('.site-deploy-report.json','utf8')); process.stdout.write(String(Boolean(r.deploy)));")"
+          if [[ "${FORCE_DEPLOY:-false}" == "true" ]]; then
+            deploy=true
+          fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
       - name: Check whether Surge output changed
@@ -109,10 +119,14 @@ jobs:
         shell: bash
         env:
           SITE_BASE_URL: ${{ format('https://{0}', env.SURGE_DOMAIN) }}
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy }}
         run: |
           set -euo pipefail
           node scripts/check-site-deployment.mjs --report .surge-deploy-report.json
           deploy="$(node -e "const fs=require('fs'); const r=JSON.parse(fs.readFileSync('.surge-deploy-report.json','utf8')); process.stdout.write(String(Boolean(r.deploy)));")"
+          if [[ "${FORCE_DEPLOY:-false}" == "true" ]]; then
+            deploy=true
+          fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
       - name: Mark verified publish inputs
@@ -146,7 +160,12 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ github.token }}
           wranglerVersion: "4.158.0"
-          command: pages deploy dist --project-name=${{ env.CLOUDFLARE_PAGES_PROJECT_NAME }} --branch=main --commit-dirty=true
+          command: >-
+            pages deploy dist
+            --project-name=${{ env.CLOUDFLARE_PAGES_PROJECT_NAME }}
+            --branch=main
+            --commit-dirty=true
+            ${{ inputs.force_deploy && '--skip-caching' || '' }}
 
       - name: Verify exact Pages deployment
         id: verify-pages-deployment

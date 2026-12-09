@@ -33,6 +33,24 @@ test("deploy workflow gates Cloudflare and Surge publication independently", () 
   assert.match(deployWorkflow, /surge \.\/dist .*2>&1 \| node scripts\/redact-surge-output\.mjs/u);
 });
 
+test("manual deployment can force fresh Cloudflare and Surge publishes", () => {
+  assert.match(
+    deployWorkflow,
+    /workflow_dispatch:\n\s+inputs:\n\s+force_deploy:\n\s+description: Force a fresh deployment even when production output is unchanged\.\n\s+required: false\n\s+type: boolean\n\s+default: false/u,
+  );
+  assert.equal(
+    [...deployWorkflow.matchAll(/FORCE_DEPLOY: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.force_deploy \}\}/gu)]
+      .length,
+    2,
+  );
+  assert.equal(
+    [...deployWorkflow.matchAll(/if \[\[ "\$\{FORCE_DEPLOY:-false\}" == "true" \]\]; then\n\s+deploy=true\n\s+fi/gu)]
+      .length,
+    2,
+  );
+  assert.match(deployWorkflow, /\$\{\{ inputs\.force_deploy && '--skip-caching' \|\| '' \}\}/u);
+});
+
 test("scheduled rebuild checks and repairs the secondary mirror even when source data is unchanged", () => {
   assert.match(rebuildWorkflow, /Check secondary mirror health/u);
   assert.match(rebuildWorkflow, /node scripts\/check-site-peer\.mjs --report \.surge-health-report\.json/u);
