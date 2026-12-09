@@ -1703,13 +1703,17 @@ img {
    ========================================================================== */
 
 .entry-layout {
-  display: flex;
-  gap: 3rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.25rem;
 }
 
 .entry-sidebar {
-  width: min(17rem, 100%);
-  flex: 0 0 17rem;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
 }
 
 .entry-main {
@@ -1718,6 +1722,15 @@ img {
   display: flex;
   flex-direction: column;
   gap: 2rem;
+}
+
+.entry-hero {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.25rem, 3vw, 2.5rem);
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--line);
 }
 
 .entry-hero__poster {
@@ -4770,11 +4783,6 @@ body.is-sheet-page .site-header__inner {
     grid-column: span 2;
     width: 100%;
     min-width: 0;
-  }
-
-  .catalog-page .dual-toggle {
-    grid-column: span 3;
-    width: 100%;
   }
 
   .catalog-page .catalog-toolbar__group:not(.catalog-toolbar__group--grow) .control-select,
