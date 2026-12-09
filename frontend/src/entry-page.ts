@@ -88,7 +88,7 @@ export function renderEntryContent(payload: EntryPayload): string {
                 entry.genres && entry.genres.length > 0
                   ? `
                   <div class="entry-genres">
-                    ${entry.genres.slice(0, 4).map(g => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
+                    ${entry.genres.slice(0, 4).map((g) => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
                   </div>
                 `
                   : ""

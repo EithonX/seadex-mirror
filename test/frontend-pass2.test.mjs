@@ -75,7 +75,7 @@ test("catalog combines redundant mobile dual badges, keeps ALT neutral, and alig
   assert.match(styles, /body\.is-index-page \.header-search \{\n\s+display: none;/u);
 });
 
-test("audio filter uses the same control-select pattern as other catalog filters and entry page keeps comparison list", async () => {
+test("audio filter uses control-select and entry page preserves original layout with clean comparison rows", async () => {
   const mainTs = await repoFile("frontend/src/main.ts");
   const entryPage = await repoFile("frontend/src/entry-page.ts");
   const styles = await repoFile("frontend/src/styles.css");
@@ -83,6 +83,7 @@ test("audio filter uses the same control-select pattern as other catalog filters
   assert.match(mainTs, /<select id="catalog-audio">/u);
   assert.doesNotMatch(mainTs, /catalog-dual-toggle/u);
   assert.doesNotMatch(styles, /\.dual-toggle/u);
-  assert.match(entryPage, /class="comparison-list"/u);
   assert.match(entryPage, /class="entry-meta-wrap"/u);
+  assert.match(entryPage, /class="comparison-list"/u);
+  assert.match(entryPage, /No notes were included for this entry\./u);
 });
