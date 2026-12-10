@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { readResponseBuffer } from "./lib/http.mjs";
 import { sha256Buffer, validateSnapshotManifest } from "./lib/snapshot-integrity.mjs";
 import { validateSiteBuildDescriptor } from "./lib/site-build.mjs";
@@ -13,6 +15,7 @@ const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SITE_BUILD_BYTES = 512 * 1024;
 const REQUIRED_MANIFEST_PATHS = ["status.json", "catalog.json", "sheet-workbook.json", "anilist-cache.json"];
+const ALLOWED_EDGE_SCRIPT_HOSTS = new Set(["static.cloudflareinsights.com"]);
 
 async function main() {
   validateExpectedIdentity();
@@ -92,6 +95,25 @@ async function main() {
 
   const siteFilesToVerify = selectSiteFilesToVerify(siteBuild.files);
   for (const file of siteFilesToVerify) {
+    if (file.path === "index.html") {
+      const htmlResult = await retryCheck(`/${file.path}`, async () => {
+        const response = await fetchResponse(`${baseUrl}/${encodePath(file.path)}`);
+        assert(response.status === 200, `expected HTTP 200, got ${response.status}`);
+        assert((response.headers.get("content-type") ?? "").includes("text/html"), "expected text/html");
+        const bytes = await readResponseBuffer(response, {
+          maxBytes: MAX_HTML_BYTES,
+          label: `deployed ${file.path}`,
+        });
+        return verifyDeployedIndexHtml(bytes, file, siteBuild.files);
+      });
+      console.log(
+        htmlResult.exact
+          ? `OK: /${file.path} matches site-build.json.`
+          : `OK: /${file.path} references exact site-build.json assets (edge-modified HTML).`,
+      );
+      continue;
+    }
+
     await retryCheck(`/${file.path}`, async () => {
       const response = await fetchResponse(`${baseUrl}/${encodePath(file.path)}`);
       assert(response.status === 200, `expected HTTP 200, got ${response.status}`);
@@ -150,6 +172,89 @@ async function main() {
   );
 }
 
+export function verifyDeployedIndexHtml(bytes, indexFile, siteFiles) {
+  if (bytes.length === indexFile.bytes && sha256Buffer(bytes) === indexFile.sha256) {
+    return { exact: true };
+  }
+
+  // Edge hosts such as Cloudflare Pages can inject analytics beacons into HTML responses
+  // while leaving immutable hashed assets untouched. Verify that the served HTML still
+  // references the exact hashed JS/CSS assets from site-build.json with no unexpected scripts.
+  const html = bytes.toString("utf8");
+  assert(html.includes('id="app"') || html.includes("id='app'"), "app shell root is missing from index.html");
+
+  const siteFileSet = new Set(siteFiles.map((file) => file.path));
+
+  for (const match of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/giu)) {
+    const rawRef = match[1];
+    if (!rawRef.startsWith("/assets/")) {
+      continue;
+    }
+    const normalized = normalizeSiteAssetPath(rawRef);
+    assert(siteFileSet.has(normalized), `index.html references asset not in site-build.json: /${normalized}`);
+  }
+
+  let hasModuleEntryScript = false;
+  for (const [tag] of html.matchAll(/<script\b[^>]*>/giu)) {
+    const src = readHtmlAttribute(tag, "src");
+    assert(src, "index.html contains an unexpected inline script");
+
+    if (src.startsWith("/")) {
+      const normalized = normalizeSiteAssetPath(src);
+      assert(siteFileSet.has(normalized), `index.html references script not in site-build.json: /${normalized}`);
+      const type = readHtmlAttribute(tag, "type")?.toLowerCase();
+      if (type === "module" && normalized.startsWith("assets/") && normalized.endsWith(".js")) {
+        hasModuleEntryScript = true;
+      }
+      continue;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(src);
+    } catch {
+      throw new Error(`index.html contains an invalid script URL: ${src}`);
+    }
+    assert(
+      parsed.protocol === "https:" && ALLOWED_EDGE_SCRIPT_HOSTS.has(parsed.hostname),
+      `index.html references unexpected external script: ${src}`,
+    );
+  }
+  assert(hasModuleEntryScript, "index.html is missing the module entry script from site-build.json");
+
+  const expectedCssAssets = siteFiles
+    .map((file) => file.path)
+    .filter((path) => path.startsWith("assets/") && path.endsWith(".css"));
+  const referencedStylesheets = new Set();
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/giu)) {
+    const rel = readHtmlAttribute(tag, "rel")?.toLowerCase() ?? "";
+    if (!rel.split(/\s+/u).includes("stylesheet")) {
+      continue;
+    }
+    const href = readHtmlAttribute(tag, "href");
+    if (href && href.startsWith("/assets/")) {
+      referencedStylesheets.add(normalizeSiteAssetPath(href));
+    }
+  }
+  for (const cssPath of expectedCssAssets) {
+    assert(
+      referencedStylesheets.has(cssPath),
+      `index.html is missing stylesheet from site-build.json: /${cssPath}`,
+    );
+  }
+
+  return { exact: false };
+}
+
+function readHtmlAttribute(tag, name) {
+  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "iu"));
+  return match?.[1] ?? match?.[2] ?? null;
+}
+
+function normalizeSiteAssetPath(ref) {
+  return ref.split(/[?#]/u, 1)[0].replace(/^\/+/u, "");
+}
+
 function getBaseUrl() {
   const explicit = (process.env.DEPLOYED_SITE_URL ?? "").trim();
   const candidate = explicit || `https://${(process.env.CLOUDFLARE_PAGES_PROJECT_NAME ?? "").trim() || "seadex"}.pages.dev`;
@@ -167,7 +272,7 @@ function getBaseUrl() {
   return url.toString().replace(/\/+$/u, "");
 }
 
-function selectSiteFilesToVerify(files) {
+export function selectSiteFilesToVerify(files) {
   return files.filter(
     (file) =>
       file.path === "index.html" ||
@@ -255,7 +360,9 @@ function positiveInt(value, fallback) { const parsed = Number.parseInt(String(va
 function sleep(ms) { return new Promise((resolvePromise) => setTimeout(resolvePromise, ms)); }
 function message(error) { return error instanceof Error ? error.message : String(error); }
 
-main().catch((error) => {
-  console.error(`ERROR: ${message(error)}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(`ERROR: ${message(error)}`);
+    process.exitCode = 1;
+  });
+}
