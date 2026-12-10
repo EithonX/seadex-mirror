@@ -1,7 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { listFiles } from "./lib/snapshot-integrity.mjs";
 import { DEFAULT_SURGE_DOMAIN, normalizeSurgeDomain } from "./lib/surge.mjs";
+
+const TEXT_FILENAMES = new Set(["_headers", "_redirects", "CNAME"]);
+const TEXT_EXTENSIONS = new Set([".html", ".txt", ".webmanifest", ".svg", ".js", ".mjs", ".css", ".json", ".xml"]);
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = resolve(repoRoot, process.env.SITE_DIST_DIR ?? process.env.PAGES_DIST_DIR ?? "dist");
@@ -10,20 +14,18 @@ const surgeFallbackPath = resolve(distDir, "200.html");
 const surgeCnamePath = resolve(distDir, "CNAME");
 const surgeDomain = normalizeSurgeDomain(process.env.SURGE_DOMAIN ?? DEFAULT_SURGE_DOMAIN);
 
-// Vite can preserve source line endings in copied/static text files. A Windows
-// checkout may therefore produce CRLF bytes while GitHub's Linux runners
-// produce LF bytes from identical source. Normalize the deployable text files
-// before fingerprinting so site identity is byte-stable across platforms.
-for (const relativePath of ["index.html", "_headers", "_redirects"]) {
+// Normalize line endings across all deployable static text files (excluding mirror-data)
+// so site-build.json fingerprints stay byte-identical between Windows and Linux builds.
+const distFiles = await listFiles(distDir);
+for (const relativePath of distFiles) {
+  if (relativePath.startsWith("mirror-data/") || !isTextAsset(relativePath)) {
+    continue;
+  }
   const path = resolve(distDir, relativePath);
-  try {
-    const text = await readFile(path, "utf8");
-    const normalized = normalizeLineEndings(text);
-    if (normalized !== text) {
-      await writeFile(path, normalized, "utf8");
-    }
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
+  const text = await readFile(path, "utf8");
+  const normalized = normalizeLineEndings(text);
+  if (normalized !== text) {
+    await writeFile(path, normalized, "utf8");
   }
 }
 
@@ -37,6 +39,11 @@ if (indexHtml !== fallbackHtml) {
 }
 
 console.log(`Static host compatibility prepared: Surge SPA fallback + CNAME for ${surgeDomain}.`);
+
+function isTextAsset(relativePath) {
+  const filename = relativePath.split("/").pop() ?? "";
+  return TEXT_FILENAMES.has(filename) || TEXT_EXTENSIONS.has(extname(filename).toLowerCase());
+}
 
 export function normalizeLineEndings(text) {
   return String(text).replace(/\r\n?/gu, "\n");

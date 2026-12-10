@@ -15,6 +15,8 @@ test("static host preparation creates an exact Surge SPA fallback and determinis
   await writeFile(join(dist, "index.html"), "<!doctype html>\r\n<main>SeaDex</main>\r\n", "utf8");
   await writeFile(join(dist, "_headers"), "/*\r\n  Cache-Control: no-cache\r\n", "utf8");
   await writeFile(join(dist, "_redirects"), "/* /index.html 200\r\n", "utf8");
+  await writeFile(join(dist, "robots.txt"), "User-agent: *\r\nDisallow: /mirror-data/\r\n", "utf8");
+  await writeFile(join(dist, "theme-init.js"), "(() => {\r\n})();\r\n", "utf8");
 
   const result = await runNode("scripts/prepare-static-hosts.mjs", {
     SITE_DIST_DIR: dist,
@@ -26,6 +28,8 @@ test("static host preparation creates an exact Surge SPA fallback and determinis
   assert.equal(await readFile(join(dist, "CNAME"), "utf8"), "backup.example.org\n");
   assert.equal(await readFile(join(dist, "_headers"), "utf8"), "/*\n  Cache-Control: no-cache\n");
   assert.equal(await readFile(join(dist, "_redirects"), "utf8"), "/* /index.html 200\n");
+  assert.equal(await readFile(join(dist, "robots.txt"), "utf8"), "User-agent: *\nDisallow: /mirror-data/\n");
+  assert.equal(await readFile(join(dist, "theme-init.js"), "utf8"), "(() => {\n})();\n");
 
   const limits = await runNode("scripts/verify-surge-limits.mjs", {
     SITE_DIST_DIR: dist,

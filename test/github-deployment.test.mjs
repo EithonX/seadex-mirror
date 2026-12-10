@@ -96,7 +96,7 @@ test("ensureStableGitHubDeployment creates deployment then success status when m
     environmentUrl: "https://seadex.surge.sh",
   });
   assert.equal(calls.length, 3);
-  assert.match(calls[0].url, /deployments\?environment=Surge\+Backup&per_page=20$/u);
+  assert.match(calls[0].url, /deployments\?environment=Surge\+Backup&per_page=1$/u);
   assert.equal(calls[1].url, "https://api.github.com/repos/EithonX/seadex-mirror/deployments");
   assert.equal(calls[2].url, "https://api.github.com/repos/EithonX/seadex-mirror/deployments/42/statuses");
   assert.equal(calls[1].options.headers.Authorization, "Bearer test-token");
@@ -194,4 +194,40 @@ test("ensureStableGitHubDeployment does not trust a matching deployment without 
   assert.equal(result.created, true);
   assert.equal(result.deploymentId, 89);
   assert.equal(calls.length, 4);
+});
+
+test("ensureStableGitHubDeployment creates a new record when the newest deployment is non-matching (force_deploy / rollback)", async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, options });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify([{
+        id: 101,
+        payload: {
+          marker: "other-provider-deployment",
+          environmentUrl: "https://abc123.seadex.pages.dev",
+        },
+      }]), { status: 200 });
+    }
+    if (calls.length === 2) {
+      return new Response(JSON.stringify({ id: 102 }), { status: 201 });
+    }
+    return new Response(JSON.stringify({ id: 103, state: "success" }), { status: 201 });
+  };
+
+  const result = await ensureStableGitHubDeployment({
+    fetchImpl,
+    token: "test-token",
+    repository: "EithonX/seadex-mirror",
+    ref: "e".repeat(40),
+    environment: "production",
+    environmentUrl: "https://seadex.pages.dev",
+    description: "Verified Cloudflare primary alias",
+    snapshotId: SNAPSHOT,
+    siteFingerprint: FINGERPRINT,
+  });
+
+  assert.equal(result.created, true);
+  assert.equal(result.deploymentId, 102);
+  assert.equal(calls.length, 3);
 });

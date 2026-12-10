@@ -1,4 +1,4 @@
-import type { EntryPayload } from "../../shared/mirror";
+import { resolveCatalogYear, type EntryPayload } from "../../shared/mirror";
 import { isSeaDexPrivateTracker, resolveSeaDexTorrentActionUrl } from "../../shared/tracker-links.mjs";
 import {
   capitalize,
@@ -15,6 +15,7 @@ import {
   renderCalendarIcon,
   renderCalendarPlusIcon,
   renderCalendarUpIcon,
+  renderChevronDownIcon,
   renderCircleAlertIcon,
   renderExternalIcon,
   renderFormatIcon,
@@ -96,7 +97,7 @@ export function renderEntryContent(payload: EntryPayload): string {
 
           <div class="entry-meta-wrap">
             <div class="entry-meta-row">
-              <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season.toLowerCase())) + " " : ""}${entry.seasonYear ?? entry.startYear ?? "Unknown"}</span>
+              <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season.toLowerCase())) + " " : ""}${resolveCatalogYear(entry) ?? "Unknown"}</span>
               <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
             </div>
             <div class="entry-meta-row">
@@ -128,24 +129,30 @@ export function renderEntryContent(payload: EntryPayload): string {
         <section class="entry-main">
           <section class="content-section">
             <h2>Torrents</h2>
-            <div class="torrent-grid">
-              ${
-                entry.theoreticalBest
-                  ? `
-                    <article class="torrent-card torrent-card--theoretical">
-                      <div class="torrent-card__header">
-                        <h3>${escapeHtml(entry.theoreticalBest)}</h3>
-                      </div>
-                      <div class="torrent-card__badges">
-                        <span class="pill pill--warn">Unmuxed</span>
-                        <span class="pill pill--best">Best</span>
-                      </div>
-                    </article>
-                  `
-                  : ""
-              }
-              ${renderTorrentCards(payload.torrents)}
-            </div>
+            ${
+              entry.theoreticalBest || payload.torrents.length > 0
+                ? `
+                  <div class="torrent-grid">
+                    ${
+                      entry.theoreticalBest
+                        ? `
+                          <article class="torrent-card torrent-card--theoretical">
+                            <div class="torrent-card__header">
+                              <h3>${escapeHtml(entry.theoreticalBest)}</h3>
+                            </div>
+                            <div class="torrent-card__badges">
+                              <span class="pill pill--warn">Unmuxed</span>
+                              <span class="pill pill--best">Best</span>
+                            </div>
+                          </article>
+                        `
+                        : ""
+                    }
+                    ${renderTorrentCards(payload.torrents)}
+                  </div>
+                `
+                : `<div class="entry-notes">No torrents are currently listed for this entry.</div>`
+            }
           </section>
 
           <hr class="section-divider" />
@@ -199,13 +206,18 @@ export function renderEntryLoading(): string {
       <span class="skeleton-sr">Loading mirrored entry...</span>
       <div class="entry-layout" aria-hidden="true">
         <aside class="entry-sidebar entry-skeleton__sidebar">
-          ${skeletonBlock("skeleton-poster")}
-          <div class="entry-skeleton__title">
-            ${skeletonBlock("skeleton-line skeleton-line--title")}
-            ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
-          </div>
-          <div class="entry-skeleton__chips">${chips}</div>
+          <section class="entry-hero">
+            ${skeletonBlock("skeleton-poster")}
+            <div class="entry-hero__body entry-skeleton__hero-body">
+              <div class="entry-skeleton__title">
+                ${skeletonBlock("skeleton-line skeleton-line--title")}
+                ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
+              </div>
+              <div class="entry-skeleton__chips">${chips}</div>
+            </div>
+          </section>
           <div class="entry-skeleton__meta">${metaRows}</div>
+          <hr class="section-rule" />
           <div class="entry-skeleton__links">${links}</div>
         </aside>
         <section class="entry-main entry-skeleton__main">
@@ -413,10 +425,13 @@ function renderTrackerActionMenu(tracker: string, actions: TorrentAction[]): str
   const summaryIcon = firstAction.isPrivate
     ? renderPrivateTrackerIcon()
     : renderTrackerIcon(firstAction.tracker || summaryLabel);
+  const summaryClass = firstAction.isPrivate
+    ? "torrent-button torrent-button--private-link torrent-menu__summary"
+    : "torrent-button torrent-menu__summary";
 
   return `
     <details class="torrent-menu">
-      <summary class="torrent-button torrent-menu__summary">${summaryIcon} ${escapeHtml(summaryLabel)}</summary>
+      <summary class="${summaryClass}">${summaryIcon} <span>${escapeHtml(summaryLabel)}</span><span class="torrent-menu__caret">${renderChevronDownIcon()}</span></summary>
       <div class="torrent-menu__panel">
         ${actions.map((action) => renderTrackerActionMenuItem(action)).join("")}
       </div>

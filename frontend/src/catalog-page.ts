@@ -1,4 +1,4 @@
-import type { CatalogIndexItem, CatalogItem, CatalogReleaseSummary } from "../../shared/mirror";
+import { resolveCatalogYear, type CatalogIndexItem, type CatalogItem, type CatalogReleaseSummary } from "../../shared/mirror";
 import { capitalize, formatCatalogFormat, formatCompactDate, formatDate } from "./format";
 import { escapeHtml, safeExternalUrl } from "./html";
 import { renderDotsIcon, renderSearchXIcon } from "./icons";
@@ -21,6 +21,7 @@ export function renderCatalogSkeleton(): string {
           <div class="skeleton-block catalog-skeleton__line"></div>
           <div class="skeleton-block catalog-skeleton__line"></div>
           <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--short"></div>
+          <div class="skeleton-block catalog-skeleton__action-dot"></div>
         </div>
       `,
     )
@@ -33,9 +34,13 @@ export function renderCatalogSkeleton(): string {
           <div class="skeleton-block catalog-skeleton__card-poster"></div>
           <div class="catalog-skeleton__card-body">
             <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--title"></div>
-            <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--short"></div>
+            <div class="catalog-skeleton__card-meta">
+              <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--short"></div>
+              <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--date"></div>
+            </div>
             <div class="skeleton-block catalog-skeleton__line"></div>
           </div>
+          <div class="skeleton-block catalog-skeleton__action-dot"></div>
         </div>
       `,
     )
@@ -66,6 +71,16 @@ export function renderCatalogSkeleton(): string {
 
       <section class="catalog-table-shell">
         <div class="catalog-table-shell__scroll">
+          <div class="catalog-skeleton__head" aria-hidden="true">
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 3.5rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 3.75rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 2.5rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 4.25rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 2.5rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 2rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 4rem;"></div>
+            <div></div>
+          </div>
           <div class="catalog-skeleton__rows">${desktopRows}</div>
         </div>
         <div class="catalog-mobile catalog-skeleton__mobile">${mobileCards}</div>
@@ -119,7 +134,7 @@ export function renderFormatOptions(activeFormat: string) {
 
 export function renderCatalogRow(item: CatalogItem) {
   const releases = readReleaseSummaries(item);
-  const year = item.startYear ?? item.seasonYear ?? "-";
+  const year = resolveCatalogYear(item) ?? "-";
   const posterSrc = safeExternalUrl(item.coverImage?.extraLarge) ?? "";
   const menuId = `row-menu-${item.alId}`;
 
@@ -158,7 +173,7 @@ export function renderCatalogRow(item: CatalogItem) {
 
 export function renderCatalogMobileCard(item: CatalogItem) {
   const releases = readReleaseSummaries(item);
-  const year = item.startYear ?? item.seasonYear ?? "Unknown";
+  const year = resolveCatalogYear(item) ?? "Unknown";
   const posterSrc = safeExternalUrl(item.coverImage?.extraLarge) ?? "";
   const menuId = `mobile-row-menu-${item.alId}`;
   const updatedLabel = formatCompactDate(item.sourceUpdatedAt);
@@ -259,7 +274,7 @@ export function buildSeasonOptions(items: CatalogIndexItem[]) {
 export function buildYearOptions(items: CatalogIndexItem[]) {
   const unique = new Set<number>();
   for (const item of items) {
-    const year = item.seasonYear ?? item.startYear;
+    const year = resolveCatalogYear(item);
     if (year) {
       unique.add(year);
     }

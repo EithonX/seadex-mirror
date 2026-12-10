@@ -90,6 +90,21 @@ async function main() {
   });
   console.log(`OK: site-build.json identifies site ${siteBuild.fingerprint.slice(0, 12)}.`);
 
+  const siteFilesToVerify = selectSiteFilesToVerify(siteBuild.files);
+  for (const file of siteFilesToVerify) {
+    await retryCheck(`/${file.path}`, async () => {
+      const response = await fetchResponse(`${baseUrl}/${encodePath(file.path)}`);
+      assert(response.status === 200, `expected HTTP 200, got ${response.status}`);
+      const bytes = await readResponseBuffer(response, {
+        maxBytes: Math.min(MAX_JSON_BYTES, file.bytes + 1),
+        label: `deployed ${file.path}`,
+      });
+      assert(bytes.length === file.bytes, `size ${bytes.length} != site-build ${file.bytes}`);
+      assert(sha256Buffer(bytes) === file.sha256, "SHA-256 differs from site-build.json");
+    });
+    console.log(`OK: /${file.path} matches site-build.json.`);
+  }
+
   const manifestByPath = new Map(manifestResult.manifest.files.map((file) => [file.path, file]));
   const samplePaths = selectVerificationSample(manifestResult.manifest.files);
   let responsesWithCacheControl = manifestResult.hasCacheControl ? 1 : 0;
@@ -150,6 +165,14 @@ function getBaseUrl() {
   url.hash = "";
   url.search = "";
   return url.toString().replace(/\/+$/u, "");
+}
+
+function selectSiteFilesToVerify(files) {
+  return files.filter(
+    (file) =>
+      file.path === "index.html" ||
+      (file.path.startsWith("assets/") && (file.path.endsWith(".js") || file.path.endsWith(".css"))),
+  );
 }
 
 function selectVerificationSample(files) {

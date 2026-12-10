@@ -4,6 +4,8 @@ export type CatalogSearchableItem = {
   excerpt?: string | null;
   bestGroups?: readonly string[];
   altGroups?: readonly string[];
+  bestReleases?: ReadonlyArray<{ group: string; dualAudio?: boolean }>;
+  altReleases?: ReadonlyArray<{ group: string; dualAudio?: boolean }>;
   titles?: {
     english?: string | null;
     romaji?: string | null;

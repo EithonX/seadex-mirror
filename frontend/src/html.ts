@@ -15,17 +15,29 @@ export function query<T extends Element>(selector: string) {
   return node;
 }
 
-export function debounce(callback: () => void | Promise<void>, delayMs: number) {
+export type CancelableFn = (() => void) & { cancel: () => void };
+
+export function debounce(callback: () => void | Promise<void>, delayMs: number): CancelableFn {
   let timeoutId: number | null = null;
-  return () => {
+  const scheduled = (() => {
     if (timeoutId !== null) {
       window.clearTimeout(timeoutId);
     }
 
     timeoutId = window.setTimeout(() => {
+      timeoutId = null;
       void callback();
     }, delayMs);
+  }) as CancelableFn;
+
+  scheduled.cancel = () => {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+      timeoutId = null;
+    }
   };
+
+  return scheduled;
 }
 
 export function isTypingTarget(target: EventTarget | null) {

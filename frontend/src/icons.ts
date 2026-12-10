@@ -1,17 +1,9 @@
 const TRACKER_ICON_MAP: Record<string, string> = {
-  AB: "/lock.ico",
   AniDex: "/anidex.ico",
   AnimeTosho: "/tosho.ico",
   Nyaa: "/cat.png",
   RuTracker: "/rutracker.ico",
-  BeyondHD: "/bhd.ico",
-  Aither: "/aith.ico",
-  Blutopia: "/blu.ico",
-  HDBits: "/hdb.png",
-  BroadcastTheNet: "/btn.ico",
-  PassThePopcorn: "/ptp.ico",
   Other: "/favicon.png",
-  OtherPrivate: "/favicon.png",
 };
 
 export function renderSearchIcon() {
@@ -63,12 +55,15 @@ export function renderSmallCloseIcon() {
 }
 
 export function renderTrackerIcon(label: string) {
-  const iconPath = TRACKER_ICON_MAP[label];
-  if (iconPath) {
-    return `<img src="${iconPath}" alt="" class="tracker-icon" />`;
+  if (Object.hasOwn(TRACKER_ICON_MAP, label)) {
+    return `<img src="${TRACKER_ICON_MAP[label]}" alt="" class="tracker-icon" />`;
   }
 
   return renderExternalIcon();
+}
+
+export function renderChevronDownIcon() {
+  return `<svg width="14" height="14" viewBox="0 0 15 15" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M3.13523 6.15803C3.3241 5.95657 3.64052 5.94637 3.84197 6.13523L7.5 9.56464L11.158 6.13523C11.3595 5.94637 11.6759 5.95657 11.8648 6.15803C12.0536 6.35949 12.0434 6.67591 11.842 6.86477L7.84197 10.6148C7.64964 10.7951 7.35036 10.7951 7.15803 10.6148L3.15803 6.86477C2.95657 6.67591 2.94637 6.35949 3.13523 6.15803Z"></path></svg>`;
 }
 
 export function renderPrivateTrackerIcon() {

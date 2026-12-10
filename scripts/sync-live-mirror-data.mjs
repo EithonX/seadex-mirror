@@ -5,7 +5,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { replaceDirectoryAtomically } from "./lib/atomic-directory.mjs";
-import { fetchWithRetry, readResponseBuffer, readJsonResponse } from "./lib/http.mjs";
+import { fetchWithRetry, readResponseBuffer } from "./lib/http.mjs";
 import { validateSnapshotManifest, verifySnapshotManifest } from "./lib/snapshot-integrity.mjs";
 
 const BASE_URL = (process.env.MIRROR_BASE_URL ?? "https://seadex.pages.dev").replace(/\/+$/u, "");
@@ -29,10 +29,16 @@ async function main() {
     { headers: { accept: "application/json" } },
     { retries: RETRY_LIMIT, label: "Live snapshot manifest" },
   );
-  const manifest = await readJsonResponse(manifestResponse, {
+  const manifestBytes = await readResponseBuffer(manifestResponse, {
     maxBytes: 4 * 1024 * 1024,
     label: "Live snapshot manifest",
   });
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestBytes.toString("utf8"));
+  } catch (error) {
+    throw new Error(`Live snapshot manifest was not valid JSON: ${formatError(error)}`, { cause: error });
+  }
   validateManifestForDownload(manifest);
 
   const queue = [...manifest.files];
@@ -78,7 +84,7 @@ async function main() {
     );
   }
 
-  await writeFile(join(STAGING_DIR, "manifest.json"), `${JSON.stringify(manifest)}\n`, "utf8");
+  await writeFile(join(STAGING_DIR, "manifest.json"), manifestBytes);
   const verified = await verifySnapshotManifest(STAGING_DIR, manifest);
   await replaceDirectoryAtomically(STAGING_DIR, OUTPUT_DIR);
   console.log(

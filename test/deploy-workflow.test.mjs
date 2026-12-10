@@ -96,3 +96,10 @@ test("stable deployment records seed on verified no-op output, remain idempotent
     );
   }
 });
+
+test("code-only deploy skips live SeaDex/Sheets fetch unless refresh_data dispatch input is enabled", () => {
+  assert.match(
+    deployWorkflow,
+    /- name: Build static mirror data\n\s+if: github\.event_name == 'workflow_dispatch' && inputs\.refresh_data/u,
+  );
+});

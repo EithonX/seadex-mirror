@@ -363,9 +363,11 @@ export function filterCatalogItems(
   } else {
     sorted = [...candidates].sort((left, right) => compareCatalogItems(left, right, sort, order));
   }
-  const sliced = sorted.slice(offset, offset + limit);
+  const maxOffset = sorted.length === 0 ? 0 : Math.floor((sorted.length - 1) / limit) * limit;
+  const effectiveOffset = Math.min(offset, maxOffset);
+  const sliced = sorted.slice(effectiveOffset, effectiveOffset + limit);
   const pageItems = sliced.map(stripSearchText);
-  const nextOffset = offset + limit < sorted.length ? offset + limit : null;
+  const nextOffset = effectiveOffset + limit < sorted.length ? effectiveOffset + limit : null;
 
   return {
     filters: {
@@ -375,7 +377,7 @@ export function filterCatalogItems(
       sort,
       order,
       limit,
-      offset,
+      offset: effectiveOffset,
     },
     pagination: {
       count: pageItems.length,
@@ -469,16 +471,16 @@ function compareCatalogItems(
       return direction * primary || compareUpdatedThenAlIdDesc(left, right);
     }
     case "year": {
-      const primary = compareNumbers(catalogYear(left), catalogYear(right));
-      return direction * primary || compareUpdatedThenAlIdDesc(left, right);
+      const primary = compareNullableNumbers(resolveCatalogYear(left), resolveCatalogYear(right), direction);
+      return primary || compareUpdatedThenAlIdDesc(left, right);
     }
     case "episodes": {
-      const primary = compareNumbers(catalogEpisodes(left), catalogEpisodes(right));
-      return direction * primary || compareUpdatedThenAlIdDesc(left, right);
+      const primary = compareNullableNumbers(left.episodes, right.episodes, direction);
+      return primary || compareUpdatedThenAlIdDesc(left, right);
     }
     case "score": {
-      const primary = compareNumbers(left.averageScore ?? 0, right.averageScore ?? 0);
-      return direction * primary || compareUpdatedThenAlIdDesc(left, right);
+      const primary = compareNullableNumbers(left.averageScore, right.averageScore, direction);
+      return primary || compareUpdatedThenAlIdDesc(left, right);
     }
     default: {
       const primary = compareNumbers(Date.parse(left.sourceUpdatedAt), Date.parse(right.sourceUpdatedAt));
@@ -504,12 +506,30 @@ function catalogFormat(item: CatalogItem): string {
   return (item.format ?? "").toUpperCase();
 }
 
-function catalogYear(item: CatalogItem): number {
-  return item.startYear ?? item.seasonYear ?? 0;
+export function resolveCatalogYear(item: {
+  startYear?: number | null;
+  seasonYear?: number | null;
+}): number | null {
+  return item.startYear ?? item.seasonYear ?? null;
 }
 
-function catalogEpisodes(item: CatalogItem): number {
-  return item.episodes ?? 0;
+function compareNullableNumbers(
+  left: number | null | undefined,
+  right: number | null | undefined,
+  direction: number,
+): number {
+  const leftMissing = left === null || left === undefined || !Number.isFinite(left);
+  const rightMissing = right === null || right === undefined || !Number.isFinite(right);
+  if (leftMissing && rightMissing) {
+    return 0;
+  }
+  if (leftMissing) {
+    return 1;
+  }
+  if (rightMissing) {
+    return -1;
+  }
+  return direction * (left - right);
 }
 
 function compareNumbers(left: number, right: number): number {

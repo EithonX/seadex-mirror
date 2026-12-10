@@ -8,6 +8,7 @@ const NON_ALPHANUMERIC = /[^\p{L}\p{N}]+/gu;
 const WHITESPACE = /\s+/gu;
 const DIGITS = /^\d+$/u;
 const ALPHANUMERIC = /^[\p{L}\p{N}]+$/u;
+const NON_LATIN_SCRIPT = /[^\p{Script=Latin}\p{N}]/u;
 
 const ORDINAL_WORDS = new Map([
   ["first", "1"],
@@ -169,6 +170,8 @@ function getSupplementalSearchDocument(item) {
   const groups = unique([
     ...(Array.isArray(item.bestGroups) ? item.bestGroups : []),
     ...(Array.isArray(item.altGroups) ? item.altGroups : []),
+    ...(Array.isArray(item.bestReleases) ? item.bestReleases.map((release) => release?.group) : []),
+    ...(Array.isArray(item.altReleases) ? item.altReleases.map((release) => release?.group) : []),
   ].map(normalizeCatalogSearchText).filter(Boolean)).map(buildVariant);
   const searchBlob = normalizeCatalogSearchText(item.searchText ?? item.excerpt ?? "");
   const metadataTokens = unique([
@@ -424,7 +427,7 @@ function canonicalToken(token) {
 }
 
 function isSignificantQueryToken(token) {
-  return token.length >= 3 || /\d/u.test(token);
+  return token.length >= 3 || /\d/u.test(token) || (token.length >= 1 && NON_LATIN_SCRIPT.test(token));
 }
 
 function compact(value) {

@@ -1,5 +1,6 @@
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import ExcelJS from "exceljs";
 import { normalizeWorkbookArgbColor } from "../shared/sheet-style-sanitizer.mjs";
 import { resolveSeaDexTorrentUrl } from "../shared/tracker-links.mjs";
@@ -726,41 +727,46 @@ async function writeSnapshot(outputDir, snapshot) {
   const entriesDir = join(stagedDir, "entries");
 
   await rm(stagedDir, { recursive: true, force: true });
-  await mkdir(entriesDir, { recursive: true });
+  try {
+    await mkdir(entriesDir, { recursive: true });
 
-  await writeJson(join(stagedDir, "status.json"), snapshot.status);
-  await writeJson(join(stagedDir, "catalog.json"), snapshot.catalog);
-  await writeJson(join(stagedDir, "sheet-workbook.json"), snapshot.sheetWorkbook);
-  await writeJson(join(stagedDir, "anilist-cache.json"), {
-    schemaVersion: 2,
-    generatedAt: snapshot.status.sync.lastRebuildFinishedAt,
-    items: [...snapshot.anilistCache.entries()]
-      .sort(([left], [right]) => left - right)
-      .map(([, record]) => ({
-        fetchedAt: record.fetchedAt,
-        media: record.media,
-      })),
-  });
+    await writeJson(join(stagedDir, "status.json"), snapshot.status);
+    await writeJson(join(stagedDir, "catalog.json"), snapshot.catalog);
+    await writeJson(join(stagedDir, "sheet-workbook.json"), snapshot.sheetWorkbook);
+    await writeJson(join(stagedDir, "anilist-cache.json"), {
+      schemaVersion: 2,
+      generatedAt: snapshot.status.sync.lastRebuildFinishedAt,
+      items: [...snapshot.anilistCache.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, record]) => ({
+          fetchedAt: record.fetchedAt,
+          media: record.media,
+        })),
+    });
 
-  let written = 0;
-  const total = snapshot.entries.size;
-  for (const [alId, payload] of [...snapshot.entries.entries()].sort(([left], [right]) => left - right)) {
-    await writeJson(join(entriesDir, `${alId}.json`), payload);
-    written += 1;
-    if (written % 250 === 0 || written === total) {
-      logStep(`Wrote ${written}/${total} entry files...`);
+    let written = 0;
+    const total = snapshot.entries.size;
+    for (const [alId, payload] of [...snapshot.entries.entries()].sort(([left], [right]) => left - right)) {
+      await writeJson(join(entriesDir, `${alId}.json`), payload);
+      written += 1;
+      if (written % 250 === 0 || written === total) {
+        logStep(`Wrote ${written}/${total} entry files...`);
+      }
     }
-  }
 
-  const manifest = await createSnapshotManifest(stagedDir, {
-    snapshotId: snapshot.status.snapshot.id,
-    sourceFingerprint: snapshot.status.snapshot.sourceFingerprint,
-    generatedAt: snapshot.status.snapshot.createdAt,
-  });
-  await writeJson(join(stagedDir, "manifest.json"), manifest);
-  await verifySnapshotManifest(stagedDir, manifest);
-  await replaceDirectoryAtomically(stagedDir, outputDir);
-  return manifest;
+    const manifest = await createSnapshotManifest(stagedDir, {
+      snapshotId: snapshot.status.snapshot.id,
+      sourceFingerprint: snapshot.status.snapshot.sourceFingerprint,
+      generatedAt: snapshot.status.snapshot.createdAt,
+    });
+    await writeJson(join(stagedDir, "manifest.json"), manifest);
+    await verifySnapshotManifest(stagedDir, manifest);
+    await replaceDirectoryAtomically(stagedDir, outputDir);
+    return manifest;
+  } catch (error) {
+    await rm(stagedDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 async function writeOptionalReport(reportPath, payload) {
@@ -1076,7 +1082,7 @@ function serializeWorkbookCell(cell, sheetName, context) {
     context.styles,
   );
   const publishedCellLinks = context.publishedRichTextLinks.get(sheetName)?.get(cell.address) ?? null;
-  const value = serializeWorkbookCellValue(cell, publishedCellLinks);
+  const value = serializeWorkbookCellValue(cell, publishedCellLinks, context.themeColors);
   const redacted = shouldRedactWorkbookCredit(sheetName, value.display);
 
   return {
@@ -1089,7 +1095,7 @@ function serializeWorkbookCell(cell, sheetName, context) {
   };
 }
 
-function serializeWorkbookCellValue(cell, publishedCellLinks = null) {
+function serializeWorkbookCellValue(cell, publishedCellLinks = null, themeColors = null) {
   const value = cell.value;
 
   if (value === null || value === undefined) {
@@ -1115,9 +1121,9 @@ function serializeWorkbookCellValue(cell, publishedCellLinks = null) {
   const hyperlink = typeof value?.hyperlink === "string" ? value.hyperlink : null;
   const richText =
     Array.isArray(value?.richText)
-      ? serializeWorkbookRichText(value.richText)
+      ? serializeWorkbookRichText(value.richText, themeColors)
       : Array.isArray(value?.text?.richText)
-        ? serializeWorkbookRichText(value.text.richText)
+        ? serializeWorkbookRichText(value.text.richText, themeColors)
         : null;
 
   if (richText) {
@@ -1158,18 +1164,21 @@ function safeWorkbookCellText(cell) {
   }
 }
 
-function serializeWorkbookRichText(richText) {
+function serializeWorkbookRichText(richText, themeColors = null) {
   return richText
-    .map((run) => ({
-      text: String(run.text ?? ""),
-      ...(run.font?.bold ? { bold: true } : {}),
-      ...(run.font?.italic ? { italic: true } : {}),
-      ...(run.font?.underline ? { underline: true } : {}),
-      ...(run.font?.strike ? { strike: true } : {}),
-      ...(run.font?.name ? { fontName: run.font.name } : {}),
-      ...(Number.isFinite(run.font?.size) ? { fontSize: run.font.size } : {}),
-      ...(run.font?.color ? { color: resolveWorkbookColor(run.font.color, null) } : {}),
-    }))
+    .map((run) => {
+      const color = run.font?.color ? resolveWorkbookColor(run.font.color, themeColors) : null;
+      return {
+        text: String(run.text ?? ""),
+        ...(run.font?.bold ? { bold: true } : {}),
+        ...(run.font?.italic ? { italic: true } : {}),
+        ...(run.font?.underline ? { underline: true } : {}),
+        ...(run.font?.strike ? { strike: true } : {}),
+        ...(run.font?.name ? { fontName: run.font.name } : {}),
+        ...(Number.isFinite(run.font?.size) ? { fontSize: run.font.size } : {}),
+        ...(color ? { color } : {}),
+      };
+    })
     .filter((run) => run.text.length > 0);
 }
 
@@ -1206,55 +1215,44 @@ async function fetchPublishedSheetRichTextLinks(sheetWorkbookUrl, workbook, retr
     return new Map();
   }
 
-  try {
-    const htmlViewUrl = `https://docs.google.com/spreadsheets/d/${googleSheetId}/htmlview`;
-    const response = await fetchWithRetry(htmlViewUrl, {}, {
-      retries: retryLimit,
-      label: "Published sheet index",
-    });
-    const html = await readTextResponse(response, {
-      maxBytes: MAX_PUBLISHED_SHEET_HTML_BYTES,
-      label: "Published sheet index",
-    });
-    const publishedSheets = parsePublishedSheetTabs(html);
-    if (publishedSheets.length === 0) {
-      return new Map();
-    }
-
-    const workbookSheetNames = new Set(workbook.worksheets.map((sheet) => sheet.name));
-    const richTextLinksBySheet = new Map();
-
-    for (const publishedSheet of publishedSheets) {
-      if (!workbookSheetNames.has(publishedSheet.name)) {
-        continue;
-      }
-
-      try {
-        const publishedSheetUrl = `https://docs.google.com/spreadsheets/d/${googleSheetId}/htmlview/sheet?headers=true&gid=${publishedSheet.gid}`;
-        const publishedSheetResponse = await fetchWithRetry(publishedSheetUrl, {}, {
-          retries: retryLimit,
-          label: `Published sheet tab ${publishedSheet.name}`,
-        });
-        const publishedSheetHtml = await readTextResponse(publishedSheetResponse, {
-          maxBytes: MAX_PUBLISHED_SHEET_HTML_BYTES,
-          label: `Published sheet tab ${publishedSheet.name}`,
-        });
-        richTextLinksBySheet.set(
-          publishedSheet.name,
-          parsePublishedSheetCellLinks(publishedSheetHtml),
-        );
-      } catch (error) {
-        console.warn(
-          `${PROGRESS_PREFIX} Could not enrich workbook links for tab ${publishedSheet.name}: ${errorMessage(error)}`,
-        );
-      }
-    }
-
-    return richTextLinksBySheet;
-  } catch (error) {
-    console.warn(`${PROGRESS_PREFIX} Published sheet link enrichment unavailable: ${errorMessage(error)}`);
-    return new Map();
+  const htmlViewUrl = `https://docs.google.com/spreadsheets/d/${googleSheetId}/htmlview`;
+  const response = await fetchWithRetry(htmlViewUrl, {}, {
+    retries: retryLimit,
+    label: "Published sheet index",
+  });
+  const html = await readTextResponse(response, {
+    maxBytes: MAX_PUBLISHED_SHEET_HTML_BYTES,
+    label: "Published sheet index",
+  });
+  const publishedSheets = parsePublishedSheetTabs(html);
+  if (publishedSheets.length === 0) {
+    throw new Error("Published Google Sheet htmlview did not expose any worksheet tabs; refusing to build degraded workbook.");
   }
+
+  const workbookSheetNames = new Set(workbook.worksheets.map((sheet) => sheet.name));
+  const richTextLinksBySheet = new Map();
+
+  for (const publishedSheet of publishedSheets) {
+    if (!workbookSheetNames.has(publishedSheet.name)) {
+      continue;
+    }
+
+    const publishedSheetUrl = `https://docs.google.com/spreadsheets/d/${googleSheetId}/htmlview/sheet?headers=true&gid=${publishedSheet.gid}`;
+    const publishedSheetResponse = await fetchWithRetry(publishedSheetUrl, {}, {
+      retries: retryLimit,
+      label: `Published sheet tab ${publishedSheet.name}`,
+    });
+    const publishedSheetHtml = await readTextResponse(publishedSheetResponse, {
+      maxBytes: MAX_PUBLISHED_SHEET_HTML_BYTES,
+      label: `Published sheet tab ${publishedSheet.name}`,
+    });
+    richTextLinksBySheet.set(
+      publishedSheet.name,
+      parsePublishedSheetCellLinks(publishedSheetHtml),
+    );
+  }
+
+  return richTextLinksBySheet;
 }
 
 function extractGoogleSheetId(sheetWorkbookUrl) {
@@ -1277,8 +1275,9 @@ function parsePublishedSheetTabs(html) {
   return tabs;
 }
 
-function parsePublishedSheetCellLinks(html) {
+export function parsePublishedSheetCellLinks(html) {
   const rows = new Map();
+  const rowspanRemaining = new Map();
   const rowPattern = /<tr\b[^>]*>([\s\S]*?)<\/tr>/g;
   let rowMatch;
 
@@ -1289,12 +1288,28 @@ function parsePublishedSheetCellLinks(html) {
       continue;
     }
 
+    const coveredInThisRow = new Set();
+    for (const [col, remaining] of rowspanRemaining.entries()) {
+      if (remaining > 0) {
+        coveredInThisRow.add(col);
+        if (remaining === 1) {
+          rowspanRemaining.delete(col);
+        } else {
+          rowspanRemaining.set(col, remaining - 1);
+        }
+      }
+    }
+
     const cells = new Map();
     const cellPattern = /<td\b([^>]*)>([\s\S]*?)<\/td>/g;
     let cellMatch;
     let columnIndex = 1;
 
     while ((cellMatch = cellPattern.exec(rowHtml))) {
+      while (coveredInThisRow.has(columnIndex)) {
+        columnIndex += 1;
+      }
+
       const attributes = cellMatch[1];
       const innerHtml = cellMatch[2];
       const links = extractPublishedLinks(innerHtml);
@@ -1302,8 +1317,18 @@ function parsePublishedSheetCellLinks(html) {
         cells.set(columnNumberToLetter(columnIndex) + rowNumber, links);
       }
 
-      const colspan = Number.parseInt(/colspan="(\d+)"/.exec(attributes)?.[1] ?? "1", 10);
-      columnIndex += Number.isFinite(colspan) && colspan > 0 ? colspan : 1;
+      const parsedColspan = Number.parseInt(/colspan=["']?(\d+)/i.exec(attributes)?.[1] ?? "1", 10);
+      const parsedRowspan = Number.parseInt(/rowspan=["']?(\d+)/i.exec(attributes)?.[1] ?? "1", 10);
+      const colspan = Number.isFinite(parsedColspan) && parsedColspan > 0 ? parsedColspan : 1;
+      const rowspan = Number.isFinite(parsedRowspan) && parsedRowspan > 0 ? parsedRowspan : 1;
+
+      if (rowspan > 1) {
+        for (let offset = 0; offset < colspan; offset += 1) {
+          rowspanRemaining.set(columnIndex + offset, rowspan - 1);
+        }
+      }
+
+      columnIndex += colspan;
     }
 
     if (cells.size > 0) {
@@ -1739,7 +1764,7 @@ function buildSearchText(entry, media) {
 }
 
 function uniqueReleaseGroups(torrents) {
-  return [...new Set(sortTorrentsLikeUpstream(torrents).map((torrent) => torrent?.releaseGroup ?? "").filter(Boolean))].slice(0, 2);
+  return [...new Set(sortTorrentsLikeUpstream(torrents).map((torrent) => (torrent?.releaseGroup ?? "").trim()).filter(Boolean))];
 }
 
 function uniqueReleaseSummaries(torrents) {
@@ -2184,7 +2209,7 @@ function formatBytes(value) {
   return `${current.toFixed(current >= 10 ? 1 : 2)} ${units[unitIndex]}`;
 }
 
-function parseArgs(rawArgs) {
+export function parseArgs(rawArgs) {
   const args = {};
   for (let index = 0; index < rawArgs.length; index += 1) {
     const arg = rawArgs[index];
@@ -2192,12 +2217,13 @@ function parseArgs(rawArgs) {
       continue;
     }
 
-    const [key, inlineValue] = arg.slice(2).split("=", 2);
-    if (inlineValue !== undefined) {
-      args[key] = inlineValue;
+    const eqIndex = arg.indexOf("=", 2);
+    if (eqIndex !== -1) {
+      args[arg.slice(2, eqIndex)] = arg.slice(eqIndex + 1);
       continue;
     }
 
+    const key = arg.slice(2);
     const next = rawArgs[index + 1];
     if (!next || next.startsWith("--")) {
       args[key] = "true";
@@ -2251,11 +2277,13 @@ function logStep(message) {
   console.log(`${PROGRESS_PREFIX} ${message}`);
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  if (error instanceof HttpRequestError && error.url) {
-    console.error(`${PROGRESS_PREFIX} Failing request: ${error.url}`);
-  }
-  console.error(`${PROGRESS_PREFIX} Snapshot build aborted; any previous mirror data was left untouched.`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    if (error instanceof HttpRequestError && error.url) {
+      console.error(`${PROGRESS_PREFIX} Failing request: ${error.url}`);
+    }
+    console.error(`${PROGRESS_PREFIX} Snapshot build aborted; any previous mirror data was left untouched.`);
+    process.exitCode = 1;
+  });
+}
