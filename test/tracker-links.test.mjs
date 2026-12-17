@@ -71,3 +71,8 @@ test("tracker privacy classification follows SeaDex's tracker enum, not URL shap
   assert.equal(SEADEX_TRACKER_BASE_URLS.AB, "https://animebytes.tv/");
   assert.equal(Object.hasOwn(SEADEX_TRACKER_BASE_URLS, "OtherPrivate"), false);
 });
+
+test("prototype property names do not resolve as tracker base URLs", () => {
+  assert.equal(resolveSeaDexTorrentUrl("toString", "12345"), null);
+  assert.equal(resolveSeaDexTorrentUrl("constructor", "12345"), null);
+});

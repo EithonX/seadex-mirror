@@ -1,10 +1,13 @@
-import type { CatalogIndexItem, CatalogItem } from "../../shared/mirror";
-import { capitalize, formatCatalogFormat, formatDate } from "./format";
+import { resolveCatalogYear, type CatalogIndexItem, type CatalogItem, type CatalogReleaseSummary } from "../../shared/mirror";
+import { capitalize, formatCatalogFormat, formatCompactDate, formatDate } from "./format";
 import { escapeHtml, safeExternalUrl } from "./html";
-import { renderDotsIcon } from "./icons";
+import { renderDotsIcon, renderSearchXIcon } from "./icons";
+
+const MOBILE_INLINE_CHAR_BUDGET = 26;
+const DUAL_TAG_CHAR_EQUIVALENT = 6;
 
 export function renderCatalogSkeleton(): string {
-  const desktopRows = Array.from({ length: 8 })
+  const desktopRows = Array.from({ length: 10 })
     .map(
       () => `
         <div class="catalog-skeleton__row" aria-hidden="true">
@@ -18,21 +21,26 @@ export function renderCatalogSkeleton(): string {
           <div class="skeleton-block catalog-skeleton__line"></div>
           <div class="skeleton-block catalog-skeleton__line"></div>
           <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--short"></div>
+          <div class="skeleton-block catalog-skeleton__action-dot"></div>
         </div>
       `,
     )
     .join("");
 
-  const mobileCards = Array.from({ length: 6 })
+  const mobileCards = Array.from({ length: 7 })
     .map(
       () => `
         <div class="catalog-skeleton__card" aria-hidden="true">
           <div class="skeleton-block catalog-skeleton__card-poster"></div>
           <div class="catalog-skeleton__card-body">
             <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--title"></div>
-            <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--short"></div>
+            <div class="catalog-skeleton__card-meta">
+              <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--short"></div>
+              <div class="skeleton-block catalog-skeleton__line catalog-skeleton__line--date"></div>
+            </div>
             <div class="skeleton-block catalog-skeleton__line"></div>
           </div>
+          <div class="skeleton-block catalog-skeleton__action-dot"></div>
         </div>
       `,
     )
@@ -52,6 +60,7 @@ export function renderCatalogSkeleton(): string {
               <div class="skeleton-block catalog-skeleton__toolbar-filter"></div>
               <div class="skeleton-block catalog-skeleton__toolbar-filter"></div>
               <div class="skeleton-block catalog-skeleton__toolbar-filter"></div>
+              <div class="skeleton-block catalog-skeleton__toolbar-filter"></div>
             </div>
             <div class="catalog-toolbar__group">
               <div class="skeleton-block catalog-skeleton__toolbar-filter"></div>
@@ -62,6 +71,16 @@ export function renderCatalogSkeleton(): string {
 
       <section class="catalog-table-shell">
         <div class="catalog-table-shell__scroll">
+          <div class="catalog-skeleton__head" aria-hidden="true">
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 3.5rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 3.75rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 2.5rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 4.25rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 2.5rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 2rem;"></div>
+            <div class="skeleton-block catalog-skeleton__head-cell" style="width: 4rem;"></div>
+            <div></div>
+          </div>
           <div class="catalog-skeleton__rows">${desktopRows}</div>
         </div>
         <div class="catalog-mobile catalog-skeleton__mobile">${mobileCards}</div>
@@ -77,13 +96,13 @@ export function renderCatalogSkeleton(): string {
 
 export function renderCatalogEmptyState(hasActiveFilters: boolean): string {
   const suggestion = hasActiveFilters
-    ? "Try a different title, or loosen the format, season, and year filters."
+    ? "Try a different title, or loosen the format, season, year, or dual audio filters."
     : "There are no mirrored entries to show right now. Check back after the next snapshot.";
 
   return `
     <div class="catalog-empty__panel" role="status">
       <div class="catalog-empty__icon" aria-hidden="true">
-        <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        ${renderSearchXIcon(40)}
       </div>
       <h3 class="catalog-empty__title">No matching entries</h3>
       <p class="catalog-empty__text">${suggestion}</p>
@@ -114,35 +133,35 @@ export function renderFormatOptions(activeFormat: string) {
 }
 
 export function renderCatalogRow(item: CatalogItem) {
-  const groups = readGroupSummary(item);
-  const year = item.startYear ?? item.seasonYear ?? "-";
+  const releases = readReleaseSummaries(item);
+  const year = resolveCatalogYear(item) ?? "-";
   const posterSrc = safeExternalUrl(item.coverImage?.extraLarge) ?? "";
   const menuId = `row-menu-${item.alId}`;
 
   return `
-    <tr class="catalog-row" data-entry-link="/${item.alId}" data-entry-id="${item.alId}" tabindex="0">
+    <tr class="catalog-row" data-entry-link="/${item.alId}" data-entry-id="${item.alId}">
       <td>
         <div class="catalog-title">
           ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" class="catalog-title__poster" alt="" loading="lazy" />` : `<div class="catalog-title__poster catalog-title__poster--fallback"></div>`}
           <div class="catalog-title__text-group">
-            <span class="catalog-title__text">${escapeHtml(item.titles.display)}</span>
-            ${item.incomplete ? `<span class="pill pill--warn">Incomplete</span>` : ""}
+            <a href="/${item.alId}" class="catalog-title__text catalog-title__link">${escapeHtml(item.titles.display)}</a>
+            ${item.incomplete ? `<span class="micro-tag micro-tag--warn">Incomplete</span>` : ""}
           </div>
         </div>
       </td>
-      <td>${escapeHtml(formatCatalogFormat(item.format))}</td>
-      <td>${year}</td>
-      <td>${item.episodes ?? "-"}</td>
-      <td>${escapeHtml(groups.bestLabel)}</td>
-      <td>${escapeHtml(groups.altLabel)}</td>
-      <td>${formatDate(item.sourceUpdatedAt)}</td>
+      <td class="catalog-cell--muted">${escapeHtml(formatCatalogFormat(item.format))}</td>
+      <td class="catalog-cell--num">${year}</td>
+      <td class="catalog-cell--num">${item.episodes ?? "-"}</td>
+      <td class="catalog-cell--releases">${renderDesktopReleaseCell(releases.best)}</td>
+      <td class="catalog-cell--releases">${renderDesktopReleaseCell(releases.alt)}</td>
+      <td class="catalog-cell--date">${formatDate(item.sourceUpdatedAt)}</td>
       <td class="catalog-row__actions">
         <div class="row-menu-shell">
-          <button class="row-menu-toggle" type="button" aria-label="Open row menu" aria-expanded="false" aria-controls="${menuId}" data-menu-toggle data-menu-id="${menuId}">
+          <button class="row-menu-toggle" type="button" aria-label="Entry links" aria-expanded="false" aria-controls="${menuId}" data-menu-toggle data-menu-id="${menuId}">
             ${renderDotsIcon()}
           </button>
           <div id="${menuId}" class="row-menu" role="menu" hidden>
-            <a href="/${item.alId}" role="menuitem">Open entry</a>
+            <a href="/${item.alId}" target="_blank" rel="noreferrer" role="menuitem">Open in new tab</a>
             <a href="https://anilist.co/anime/${item.alId}" target="_blank" rel="noreferrer" role="menuitem">AniList</a>
             ${renderFirstComparisonLink(item.comparisonLinks[0])}
           </div>
@@ -153,57 +172,84 @@ export function renderCatalogRow(item: CatalogItem) {
 }
 
 export function renderCatalogMobileCard(item: CatalogItem) {
-  const groups = readGroupSummary(item);
-  const year = item.startYear ?? item.seasonYear ?? "Unknown";
+  const releases = readReleaseSummaries(item);
+  const year = resolveCatalogYear(item) ?? "Unknown";
   const posterSrc = safeExternalUrl(item.coverImage?.extraLarge) ?? "";
   const menuId = `mobile-row-menu-${item.alId}`;
+  const updatedLabel = formatCompactDate(item.sourceUpdatedAt);
+  const layout = planMobileReleaseLayout(releases.best, releases.alt);
+
+  const groupsClasses = [
+    "catalog-mobile-item__groups",
+    layout.mode === "stacked"
+      ? "catalog-mobile-item__groups--stacked"
+      : layout.mode === "single"
+        ? "catalog-mobile-item__groups--single"
+        : "catalog-mobile-item__groups--inline",
+  ].join(" ");
 
   return `
-    <article class="catalog-mobile-item" data-entry-link="/${item.alId}" data-entry-id="${item.alId}" tabindex="0">
+    <article class="catalog-mobile-item" data-entry-link="/${item.alId}" data-entry-id="${item.alId}">
       <div class="catalog-mobile-item__poster">
         ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" alt="" loading="lazy" />` : `<div class="catalog-mobile-item__poster-fallback"></div>`}
       </div>
-      
+
       <div class="catalog-mobile-item__title">
-        <span>${escapeHtml(item.titles.display)}</span>
-        ${item.incomplete ? `<span class="pill pill--warn">Incomplete</span>` : ""}
+        <a href="/${item.alId}" class="catalog-mobile-item__link">${escapeHtml(item.titles.display)}</a>
+        ${item.incomplete ? `<span class="micro-tag micro-tag--warn">Incomplete</span>` : ""}
       </div>
-      
+
       <div class="catalog-mobile-item__action">
         <div class="row-menu-shell">
-          <button class="row-menu-toggle" type="button" aria-label="Open row menu" aria-expanded="false" aria-controls="${menuId}" data-menu-toggle data-menu-id="${menuId}">
+          <button class="row-menu-toggle" type="button" aria-label="Entry links" aria-expanded="false" aria-controls="${menuId}" data-menu-toggle data-menu-id="${menuId}">
             ${renderDotsIcon()}
           </button>
           <div id="${menuId}" class="row-menu row-menu--mobile" role="menu" hidden>
-            <a href="/${item.alId}" role="menuitem">Open entry</a>
+            <a href="/${item.alId}" target="_blank" rel="noreferrer" role="menuitem">Open in new tab</a>
             <a href="https://anilist.co/anime/${item.alId}" target="_blank" rel="noreferrer" role="menuitem">AniList</a>
             ${renderFirstComparisonLink(item.comparisonLinks[0])}
           </div>
         </div>
       </div>
-      
+
       <div class="catalog-mobile-item__meta-row">
         <div class="catalog-mobile-item__meta">
           <span>${escapeHtml(formatCatalogFormat(item.format))}</span>
           <span>${year}</span>
           <span>${item.episodes ?? "?"} ep</span>
+          ${layout.combineDual ? `<span class="catalog-mobile-item__dual" title="All listed releases are Dual Audio">Dual</span>` : ""}
         </div>
-        <div class="catalog-mobile-item__date">${formatDate(item.sourceUpdatedAt)}</div>
+        ${updatedLabel ? `<time class="catalog-mobile-item__date" datetime="${escapeHtml(item.sourceUpdatedAt)}">${escapeHtml(updatedLabel)}</time>` : ""}
       </div>
-      
-      <div class="catalog-mobile-item__groups">
-        ${groups.bestLabel ? `
-        <div class="catalog-mobile-item__group">
-          <span class="catalog-mobile-item__group-label">Best</span>
-          <span class="catalog-mobile-item__group-value">${escapeHtml(groups.bestLabel)}</span>
-        </div>` : ""}
-        
-        ${groups.altLabel ? `
-        <div class="catalog-mobile-item__group">
-          <span class="catalog-mobile-item__group-label">Alt</span>
-          <span class="catalog-mobile-item__group-value">${escapeHtml(groups.altLabel)}</span>
-        </div>` : ""}
-      </div>
+
+      ${
+        releases.best.length > 0 || releases.alt.length > 0
+          ? `
+            <div class="${groupsClasses}">
+              ${
+                releases.best.length > 0
+                  ? `
+                    <div class="catalog-mobile-item__group">
+                      <span class="catalog-mobile-item__group-label catalog-mobile-item__group-label--best">Best</span>
+                      <span class="catalog-mobile-item__group-list">${renderMobileReleaseList(releases.best, false, !layout.combineDual)}</span>
+                    </div>
+                  `
+                  : ""
+              }
+              ${
+                releases.alt.length > 0
+                  ? `
+                    <div class="catalog-mobile-item__group">
+                      <span class="catalog-mobile-item__group-label catalog-mobile-item__group-label--alt">Alt</span>
+                      <span class="catalog-mobile-item__group-list">${renderMobileReleaseList(releases.alt, true, !layout.combineDual)}</span>
+                    </div>
+                  `
+                  : ""
+              }
+            </div>
+          `
+          : ""
+      }
     </article>
   `;
 }
@@ -228,7 +274,7 @@ export function buildSeasonOptions(items: CatalogIndexItem[]) {
 export function buildYearOptions(items: CatalogIndexItem[]) {
   const unique = new Set<number>();
   for (const item of items) {
-    const year = item.seasonYear ?? item.startYear;
+    const year = resolveCatalogYear(item);
     if (year) {
       unique.add(year);
     }
@@ -242,27 +288,105 @@ export function buildYearOptions(items: CatalogIndexItem[]) {
     }));
 }
 
-function readGroupSummary(item: CatalogItem) {
-  const bestGroups = item.bestGroups ?? [];
-  const altGroups = item.altGroups ?? [];
+function readReleaseSummaries(item: CatalogItem): {
+  best: CatalogReleaseSummary[];
+  alt: CatalogReleaseSummary[];
+} {
+  const best = normalizeReleaseBucket(item.bestReleases, item.bestGroups, item.bestTorrentCount);
+  const alt = normalizeReleaseBucket(
+    item.altReleases,
+    item.altGroups,
+    Math.max(0, item.torrentCount - item.bestTorrentCount),
+  );
+  return { best, alt };
+}
 
+function normalizeReleaseBucket(
+  releases: CatalogReleaseSummary[] | undefined,
+  fallbackGroups: string[] | undefined,
+  fallbackCount: number,
+): CatalogReleaseSummary[] {
+  if (Array.isArray(releases) && releases.length > 0) {
+    return releases.slice(0, 2);
+  }
+  if (Array.isArray(fallbackGroups) && fallbackGroups.length > 0) {
+    return fallbackGroups.slice(0, 2).map((group) => ({ group, dualAudio: false }));
+  }
+  if (fallbackCount > 0) {
+    return [{ group: `${fallbackCount} release${fallbackCount === 1 ? "" : "s"}`, dualAudio: false }];
+  }
+  return [];
+}
+
+function planMobileReleaseLayout(
+  best: CatalogReleaseSummary[],
+  alt: CatalogReleaseSummary[],
+): { mode: "single" | "inline" | "stacked"; combineDual: boolean } {
+  const displayed = [...best, ...alt];
+  // Hoist a single Dual marker to the meta row only when multiple displayed releases
+  // are all Dual Audio, avoiding duplicate DUAL badges without losing per-release accuracy.
+  const combineDual = displayed.length >= 2 && displayed.every((release) => release.dualAudio);
+
+  if (best.length === 0 || alt.length === 0) {
+    return { mode: "single", combineDual };
+  }
+
+  if (best.length > 1 || alt.length > 1) {
+    return { mode: "stacked", combineDual };
+  }
+
+  const estimatedChars =
+    estimateBucketChars(best, !combineDual) + estimateBucketChars(alt, !combineDual);
   return {
-    bestLabel: bestGroups.length
-      ? (bestGroups[0] ?? "")
-      : item.bestTorrentCount
-        ? `${item.bestTorrentCount} release${item.bestTorrentCount === 1 ? "" : "s"}`
-        : "",
-    altLabel: altGroups.length
-      ? (altGroups[0] ?? "")
-      : item.torrentCount - item.bestTorrentCount > 0
-        ? `${item.torrentCount - item.bestTorrentCount} release${item.torrentCount - item.bestTorrentCount === 1 ? "" : "s"}`
-        : "",
+    mode: estimatedChars > MOBILE_INLINE_CHAR_BUDGET ? "stacked" : "inline",
+    combineDual,
   };
+}
+
+function estimateBucketChars(releases: CatalogReleaseSummary[], showDualTag: boolean): number {
+  return releases.reduce(
+    (sum, release, index) =>
+      sum +
+      (index > 0 ? 3 : 0) +
+      release.group.length +
+      (showDualTag && release.dualAudio ? DUAL_TAG_CHAR_EQUIVALENT : 0),
+    0,
+  );
+}
+
+function renderDesktopReleaseCell(releases: CatalogReleaseSummary[]) {
+  if (releases.length === 0) {
+    return `<span class="catalog-cell--empty">-</span>`;
+  }
+
+  return `<div class="release-stack">${releases
+    .map(
+      (release) =>
+        `<span class="release-item"><span class="release-item__name">${escapeHtml(release.group)}</span>${
+          release.dualAudio ? `<span class="dual-tag" title="Dual Audio">Dual</span>` : ""
+        }</span>`,
+    )
+    .join("")}</div>`;
+}
+
+function renderMobileReleaseList(
+  releases: CatalogReleaseSummary[],
+  muted: boolean,
+  showDualTag: boolean,
+) {
+  return releases
+    .map(
+      (release) =>
+        `<span class="release-item${muted ? " release-item--alt" : ""}"><span class="release-item__name">${escapeHtml(release.group)}</span>${
+          showDualTag && release.dualAudio ? `<span class="dual-tag" title="Dual Audio">Dual</span>` : ""
+        }</span>`,
+    )
+    .join(`<span class="release-sep" aria-hidden="true">/</span>`);
 }
 
 function renderFirstComparisonLink(value: string | undefined) {
   const url = safeExternalUrl(value);
   return url
-    ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer" role="menuitem">First comparison</a>`
+    ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer" role="menuitem">Comparison</a>`
     : "";
 }

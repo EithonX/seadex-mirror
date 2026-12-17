@@ -73,7 +73,10 @@ export function resolveSeaDexTorrentUrl(tracker, value) {
     return null;
   }
 
-  const base = SEADEX_TRACKER_BASE_URLS[normalizeTrackerName(tracker)];
+  const normalizedTracker = normalizeTrackerName(tracker);
+  const base = Object.hasOwn(SEADEX_TRACKER_BASE_URLS, normalizedTracker)
+    ? SEADEX_TRACKER_BASE_URLS[normalizedTracker]
+    : null;
   if (!base) {
     return null;
   }

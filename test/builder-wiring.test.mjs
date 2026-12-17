@@ -22,6 +22,11 @@ const MODULES = [
     path: new URL("../shared/tracker-links.mjs", import.meta.url),
     specifier: "../shared/tracker-links.mjs",
   },
+  {
+    label: "sheet-style-sanitizer",
+    path: new URL("../shared/sheet-style-sanitizer.mjs", import.meta.url),
+    specifier: "../shared/sheet-style-sanitizer.mjs",
+  },
 ];
 
 for (const module of MODULES) {

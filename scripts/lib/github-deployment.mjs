@@ -147,7 +147,7 @@ async function findExistingStableDeployment({
   environment,
   expectedPayload,
 }) {
-  const query = new URLSearchParams({ environment, per_page: "20" });
+  const query = new URLSearchParams({ environment, per_page: "1" });
   const deployments = await requestGitHubJson(
     fetchImpl,
     `${apiBase}/repos/${repository}/deployments?${query}`,
@@ -158,28 +158,29 @@ async function findExistingStableDeployment({
     throw new Error("GitHub deployments response was not an array.");
   }
 
-  for (const deployment of deployments) {
-    if (!deploymentMatchesIdentity(deployment, expectedPayload)) {
-      continue;
-    }
+  // Only treat the stable deployment as current when it is already the newest
+  // deployment in this environment, so force deploys and rollbacks re-point it.
+  const latestDeployment = deployments[0];
+  if (!deploymentMatchesIdentity(latestDeployment, expectedPayload)) {
+    return null;
+  }
 
-    const deploymentId = Number(deployment?.id);
-    if (!Number.isSafeInteger(deploymentId) || deploymentId <= 0) {
-      continue;
-    }
+  const deploymentId = Number(latestDeployment?.id);
+  if (!Number.isSafeInteger(deploymentId) || deploymentId <= 0) {
+    return null;
+  }
 
-    const statuses = await requestGitHubJson(
-      fetchImpl,
-      `${apiBase}/repos/${repository}/deployments/${deploymentId}/statuses?per_page=1`,
-      { token },
-    );
-    const latest = Array.isArray(statuses) ? statuses[0] : null;
-    if (
-      latest?.state === "success"
-      && latest.environment_url === expectedPayload.environmentUrl
-    ) {
-      return deploymentId;
-    }
+  const statuses = await requestGitHubJson(
+    fetchImpl,
+    `${apiBase}/repos/${repository}/deployments/${deploymentId}/statuses?per_page=1`,
+    { token },
+  );
+  const latestStatus = Array.isArray(statuses) ? statuses[0] : null;
+  if (
+    latestStatus?.state === "success"
+    && latestStatus.environment_url === expectedPayload.environmentUrl
+  ) {
+    return deploymentId;
   }
 
   return null;

@@ -34,7 +34,7 @@ test("site attribution and descriptions name SeaDex's new domain", async () => {
   }
 });
 
-test("legacy workbook and sheet embed remain supported separately from the canonical API", async () => {
+test("workbook link remains supported while CSP disallows unused frames and third-party APIs", async () => {
   const [exampleEnv, constants, headers] = await Promise.all([
     repoFile(".env.example"),
     repoFile("frontend/src/constants.ts"),
@@ -42,5 +42,8 @@ test("legacy workbook and sheet embed remain supported separately from the canon
   ]);
   assert.match(exampleEnv, /^SHEET_WORKBOOK_URL=https:\/\/docs\.google\.com\/spreadsheets\//mu);
   assert.match(constants, /UPSTREAM_SHEET_URL = "https:\/\/sheet\.releases\.moe\/";/u);
-  assert.match(headers, /frame-src[^\n]+https:\/\/sheet\.releases\.moe/u);
+  assert.match(headers, /frame-src 'none'/u);
+  assert.doesNotMatch(headers, /api\.github\.com/u);
+  assert.doesNotMatch(headers, /docs\.google\.com/u);
+  assert.doesNotMatch(headers, /sheet\.releases\.moe/u);
 });

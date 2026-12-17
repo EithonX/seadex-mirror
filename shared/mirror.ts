@@ -57,6 +57,11 @@ export type MirrorStatus = {
   };
 };
 
+export type CatalogReleaseSummary = {
+  group: string;
+  dualAudio: boolean;
+};
+
 export type CatalogItem = {
   alId: number;
   recordId: string;
@@ -66,9 +71,14 @@ export type CatalogItem = {
   sourceUpdatedAt: string;
   bestGroups: string[];
   altGroups: string[];
+  bestReleases?: CatalogReleaseSummary[];
+  altReleases?: CatalogReleaseSummary[];
+  hasDualAudio?: boolean;
   titles: {
     userPreferred: string | null;
+    romaji?: string | null;
     english: string | null;
+    native?: string | null;
     display: string;
   };
   coverImage: {
@@ -99,6 +109,7 @@ export type CatalogPayload = {
   filters: {
     search: string;
     format: string | null;
+    dualAudio: boolean;
     sort: CatalogSort;
     order: CatalogSortOrder;
     limit: number;
@@ -112,31 +123,6 @@ export type CatalogPayload = {
   items: CatalogItem[];
 };
 
-export type SheetItem = {
-  alId: number;
-  recordId: string;
-  title: string;
-  format: string | null;
-  status: string | null;
-  year: number | null;
-  episodes: number | null;
-  averageScore: number | null;
-  incomplete: boolean;
-  comparisonCount: number;
-  torrentCount: number;
-  bestCount: number;
-  altCount: number;
-  bestGroups: string[];
-  altGroups: string[];
-  excerpt: string | null;
-  updatedAt: string;
-  searchText: string;
-};
-
-export type SheetPayload = {
-  generatedAt: string;
-  items: SheetItem[];
-};
 
 export type SheetWorkbookRichTextRun = {
   text: string;
@@ -267,7 +253,9 @@ export type EntryPayload = {
     bestTorrentCount: number;
     titles: {
       userPreferred: string | null;
+      romaji?: string | null;
       english: string | null;
+      native?: string | null;
       display: string;
     };
     coverImage: {
@@ -287,7 +275,7 @@ export type EntryPayload = {
       relationType?: string | null;
       node?: {
         id?: number;
-        title?: { userPreferred?: string | null; english?: string | null };
+        title?: { userPreferred?: string | null; romaji?: string | null; english?: string | null; native?: string | null };
         coverImage?: { extraLarge?: string | null; color?: string | null };
         seasonYear?: number | null;
         startDate?: { year?: number | null };
@@ -319,11 +307,22 @@ export type CatalogSort = "updated" | "title" | "format" | "year" | "episodes" |
 
 export type CatalogSortOrder = "asc" | "desc";
 
+export function itemHasDualAudio(item: CatalogItem): boolean {
+  if (typeof item.hasDualAudio === "boolean") {
+    return item.hasDualAudio;
+  }
+  return Boolean(
+    item.bestReleases?.some((release) => release.dualAudio) ||
+      item.altReleases?.some((release) => release.dualAudio),
+  );
+}
+
 export function filterCatalogItems(
   items: CatalogIndexItem[],
   input: {
     search?: string | null;
     format?: string | null;
+    dualAudio?: boolean | null;
     sort?: string | null;
     order?: string | null;
     limit?: number | null;
@@ -332,12 +331,16 @@ export function filterCatalogItems(
 ): CatalogPayload {
   const search = (input.search ?? "").trim();
   const format = normalizeFormat(input.format ?? "");
+  const dualAudio = input.dualAudio === true;
   const sort = normalizeCatalogSort(input.sort ?? "updated");
   const order = normalizeCatalogSortOrder(input.order, sort);
   const limit = clampInt(input.limit, 24, 1, 100);
   const offset = clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
   const compiledSearch = compileCatalogSearchQuery(search);
-  const candidates = format ? items.filter((item) => (item.format ?? "").toUpperCase() === format) : items;
+  let candidates = format ? items.filter((item) => (item.format ?? "").toUpperCase() === format) : items;
+  if (dualAudio) {
+    candidates = candidates.filter(itemHasDualAudio);
+  }
 
   let sorted: CatalogIndexItem[];
   if (compiledSearch) {
@@ -360,18 +363,21 @@ export function filterCatalogItems(
   } else {
     sorted = [...candidates].sort((left, right) => compareCatalogItems(left, right, sort, order));
   }
-  const sliced = sorted.slice(offset, offset + limit);
+  const maxOffset = sorted.length === 0 ? 0 : Math.floor((sorted.length - 1) / limit) * limit;
+  const effectiveOffset = Math.min(offset, maxOffset);
+  const sliced = sorted.slice(effectiveOffset, effectiveOffset + limit);
   const pageItems = sliced.map(stripSearchText);
-  const nextOffset = offset + limit < sorted.length ? offset + limit : null;
+  const nextOffset = effectiveOffset + limit < sorted.length ? effectiveOffset + limit : null;
 
   return {
     filters: {
       search,
       format,
+      dualAudio,
       sort,
       order,
       limit,
-      offset,
+      offset: effectiveOffset,
     },
     pagination: {
       count: pageItems.length,
@@ -465,16 +471,16 @@ function compareCatalogItems(
       return direction * primary || compareUpdatedThenAlIdDesc(left, right);
     }
     case "year": {
-      const primary = compareNumbers(catalogYear(left), catalogYear(right));
-      return direction * primary || compareUpdatedThenAlIdDesc(left, right);
+      const primary = compareNullableNumbers(resolveCatalogYear(left), resolveCatalogYear(right), direction);
+      return primary || compareUpdatedThenAlIdDesc(left, right);
     }
     case "episodes": {
-      const primary = compareNumbers(catalogEpisodes(left), catalogEpisodes(right));
-      return direction * primary || compareUpdatedThenAlIdDesc(left, right);
+      const primary = compareNullableNumbers(left.episodes, right.episodes, direction);
+      return primary || compareUpdatedThenAlIdDesc(left, right);
     }
     case "score": {
-      const primary = compareNumbers(left.averageScore ?? 0, right.averageScore ?? 0);
-      return direction * primary || compareUpdatedThenAlIdDesc(left, right);
+      const primary = compareNullableNumbers(left.averageScore, right.averageScore, direction);
+      return primary || compareUpdatedThenAlIdDesc(left, right);
     }
     default: {
       const primary = compareNumbers(Date.parse(left.sourceUpdatedAt), Date.parse(right.sourceUpdatedAt));
@@ -493,19 +499,37 @@ function compareUpdatedThenAlIdDesc(left: CatalogIndexItem, right: CatalogIndexI
 }
 
 function catalogTitle(item: CatalogItem): string {
-  return (item.titles.english ?? item.titles.userPreferred ?? String(item.alId)).toLowerCase();
+  return (item.titles.english ?? item.titles.romaji ?? item.titles.userPreferred ?? String(item.alId)).toLowerCase();
 }
 
 function catalogFormat(item: CatalogItem): string {
   return (item.format ?? "").toUpperCase();
 }
 
-function catalogYear(item: CatalogItem): number {
-  return item.startYear ?? item.seasonYear ?? 0;
+export function resolveCatalogYear(item: {
+  startYear?: number | null;
+  seasonYear?: number | null;
+}): number | null {
+  return item.startYear ?? item.seasonYear ?? null;
 }
 
-function catalogEpisodes(item: CatalogItem): number {
-  return item.episodes ?? 0;
+function compareNullableNumbers(
+  left: number | null | undefined,
+  right: number | null | undefined,
+  direction: number,
+): number {
+  const leftMissing = left === null || left === undefined || !Number.isFinite(left);
+  const rightMissing = right === null || right === undefined || !Number.isFinite(right);
+  if (leftMissing && rightMissing) {
+    return 0;
+  }
+  if (leftMissing) {
+    return 1;
+  }
+  if (rightMissing) {
+    return -1;
+  }
+  return direction * (left - right);
 }
 
 function compareNumbers(left: number, right: number): number {
