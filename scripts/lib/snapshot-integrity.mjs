@@ -4,7 +4,7 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
-export const SNAPSHOT_SCHEMA_VERSION = 4;
+export const SNAPSHOT_SCHEMA_VERSION = 5;
 export const SOURCE_REVISION_SCHEMA_VERSION = 1;
 export const SNAPSHOT_MANIFEST_FILE = "manifest.json";
 

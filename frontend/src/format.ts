@@ -42,6 +42,25 @@ export function formatDate(value: string | null) {
       }).format(date);
 }
 
+export function formatCompactDate(value: string | null) {
+  if (!value) {
+    return "";
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) {
+    return value;
+  }
+
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat(
+    "en-US",
+    sameYear
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" },
+  ).format(date);
+}
+
 export function formatBytes(value: number) {
   if (Number.isNaN(value) || !Number.isFinite(value)) {
     return "0 B";

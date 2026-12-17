@@ -128,3 +128,19 @@ test("pathological query length is bounded and deterministic", () => {
   assert.ok(query.tokens.length <= 16);
   assert.equal(scoreCatalogSearchItem(item({ alId: 70, english: "Normal Title" }), query), null);
 });
+
+test("short CJK titles stay significant alongside numeric year filters", () => {
+  const gintama = item({ alId: 918, english: "Gintama", userPreferred: "銀魂", year: 2006 });
+  const other2006 = item({ alId: 919, english: "Death Note", userPreferred: "デスノート", year: 2006 });
+
+  assert.ok(score(gintama, "銀魂 2006"));
+  assert.equal(score(other2006, "銀魂 2006"), null);
+});
+
+test("bestReleases and altReleases group names are searchable even if absent from bestGroups", () => {
+  const show = {
+    ...item({ alId: 920, english: "Example Entry", bestGroups: ["Alpha"] }),
+    bestReleases: [{ group: "Alpha", dualAudio: false }, { group: "DualGroup", dualAudio: true }],
+  };
+  assert.ok(score(show, "DualGroup"));
+});

@@ -1,4 +1,4 @@
-import type { EntryPayload } from "../../shared/mirror";
+import { resolveCatalogYear, type EntryPayload } from "../../shared/mirror";
 import { isSeaDexPrivateTracker, resolveSeaDexTorrentActionUrl } from "../../shared/tracker-links.mjs";
 import {
   capitalize,
@@ -10,12 +10,21 @@ import {
 } from "./format";
 import { escapeHtml, safeExternalUrl } from "./html";
 import {
+  renderActivityIcon,
+  renderArrowLeftIcon,
   renderCalendarIcon,
   renderCalendarPlusIcon,
   renderCalendarUpIcon,
+  renderChevronDownIcon,
+  renderCircleAlertIcon,
+  renderExternalIcon,
   renderFormatIcon,
   renderPrivateTrackerIcon,
+  renderRefreshCwIcon,
+  renderSearchXIcon,
+  renderStarIcon,
   renderTrackerIcon,
+  renderTriangleAlertIcon,
 } from "./icons";
 
 const TORRENT_LINK_PROTOCOLS = new Set(["https:", "http:", "magnet:"]);
@@ -47,14 +56,15 @@ type TorrentAction = {
 export function renderEntryContent(payload: EntryPayload): string {
   const entry = payload.entry;
   const posterUrl = safeExternalUrl(entry.coverImage.extraLarge);
+  const primaryTitle = entry.titles.english ?? entry.titles.display;
+  const secondaryTitle = resolveSecondaryTitle(entry.titles, primaryTitle);
 
   return `
-    <main class="page page--entry">
       ${
         entry.incomplete
           ? `
           <div class="alert alert--danger">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-triangle-alert"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+            ${renderTriangleAlertIcon()}
             <div class="alert__content">This entry is marked as incomplete.</div>
           </div>
         `
@@ -71,37 +81,34 @@ export function renderEntryContent(payload: EntryPayload): string {
               }
             </div>
             <div class="entry-hero__body">
-              <h1>${escapeHtml(entry.titles.english ?? entry.titles.display)}</h1>
-              ${
-                entry.titles.userPreferred && entry.titles.userPreferred !== entry.titles.english
-                  ? `<h2>${escapeHtml(entry.titles.userPreferred)}</h2>`
-                  : ""
-              }
+              <h1>${escapeHtml(primaryTitle)}</h1>
+              ${secondaryTitle ? `<h2>${escapeHtml(secondaryTitle)}</h2>` : ""}
               ${
                 entry.genres && entry.genres.length > 0
                   ? `
                   <div class="entry-genres">
-                    ${entry.genres.slice(0, 4).map(g => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
+                    ${entry.genres.slice(0, 4).map((g) => `<span class="pill pill--tag">${escapeHtml(g)}</span>`).join("")}
                   </div>
                 `
                   : ""
               }
-              <div class="entry-meta-wrap">
-                <div class="entry-meta-row">
-                  <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season)) + " " : ""}${entry.seasonYear ?? entry.startYear ?? "Unknown"}</span>
-                  <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
-                </div>
-                <div class="entry-meta-row">
-                  <span title="Average Score"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> ${entry.averageScore ? `${entry.averageScore}%` : "No score"}</span>
-                  <span title="Status">${entry.status ? escapeHtml(capitalize(entry.status.toLowerCase())) : "Unknown"} <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-activity"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
-                </div>
-                <div class="entry-meta-row">
-                  <span title="Created on">${renderCalendarPlusIcon()} ${formatDate(entry.sourceCreatedAt)}</span>
-                  <span title="Updated on">${formatDate(entry.sourceUpdatedAt)} ${renderCalendarUpIcon()}</span>
-                </div>
-              </div>
             </div>
           </section>
+
+          <div class="entry-meta-wrap">
+            <div class="entry-meta-row">
+              <span>${renderCalendarIcon()} ${entry.season ? escapeHtml(capitalize(entry.season.toLowerCase())) + " " : ""}${resolveCatalogYear(entry) ?? "Unknown"}</span>
+              <span>${escapeHtml(formatSeriesLabel(entry))} ${renderFormatIcon()}</span>
+            </div>
+            <div class="entry-meta-row">
+              <span title="Average Score">${renderStarIcon()} ${entry.averageScore ? `${entry.averageScore}%` : "No score"}</span>
+              <span title="Status">${entry.status ? escapeHtml(capitalize(entry.status.toLowerCase().replaceAll("_", " "))) : "Unknown"} ${renderActivityIcon()}</span>
+            </div>
+            <div class="entry-meta-row">
+              <span title="Created on">${renderCalendarPlusIcon()} ${formatDate(entry.sourceCreatedAt)}</span>
+              <span title="Updated on">${formatDate(entry.sourceUpdatedAt)} ${renderCalendarUpIcon()}</span>
+            </div>
+          </div>
 
           ${entry.comparisonLinks.length ? renderComparisonsSection(entry.comparisonLinks) : ""}
 
@@ -122,24 +129,30 @@ export function renderEntryContent(payload: EntryPayload): string {
         <section class="entry-main">
           <section class="content-section">
             <h2>Torrents</h2>
-            <div class="torrent-grid">
-              ${
-                entry.theoreticalBest
-                  ? `
-                    <article class="torrent-card torrent-card--theoretical">
-                      <div class="torrent-card__header">
-                        <h3>${escapeHtml(entry.theoreticalBest)}</h3>
-                      </div>
-                      <div class="torrent-card__badges">
-                        <span class="pill pill--warn">Unmuxed</span>
-                        <span class="pill pill--best">Best</span>
-                      </div>
-                    </article>
-                  `
-                  : ""
-              }
-              ${renderTorrentCards(payload.torrents)}
-            </div>
+            ${
+              entry.theoreticalBest || payload.torrents.length > 0
+                ? `
+                  <div class="torrent-grid">
+                    ${
+                      entry.theoreticalBest
+                        ? `
+                          <article class="torrent-card torrent-card--theoretical">
+                            <div class="torrent-card__header">
+                              <h3>${escapeHtml(entry.theoreticalBest)}</h3>
+                            </div>
+                            <div class="torrent-card__badges">
+                              <span class="pill pill--warn">Unmuxed</span>
+                              <span class="pill pill--best">Best</span>
+                            </div>
+                          </article>
+                        `
+                        : ""
+                    }
+                    ${renderTorrentCards(payload.torrents)}
+                  </div>
+                `
+                : `<div class="entry-notes">No torrents are currently listed for this entry.</div>`
+            }
           </section>
 
           <hr class="section-divider" />
@@ -152,7 +165,6 @@ export function renderEntryContent(payload: EntryPayload): string {
           ${renderRelationsSection(entry.relations)}
         </section>
       </div>
-    </main>
   `;
 }
 
@@ -194,13 +206,18 @@ export function renderEntryLoading(): string {
       <span class="skeleton-sr">Loading mirrored entry...</span>
       <div class="entry-layout" aria-hidden="true">
         <aside class="entry-sidebar entry-skeleton__sidebar">
-          ${skeletonBlock("skeleton-poster")}
-          <div class="entry-skeleton__title">
-            ${skeletonBlock("skeleton-line skeleton-line--title")}
-            ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
-          </div>
-          <div class="entry-skeleton__chips">${chips}</div>
+          <section class="entry-hero">
+            ${skeletonBlock("skeleton-poster")}
+            <div class="entry-hero__body entry-skeleton__hero-body">
+              <div class="entry-skeleton__title">
+                ${skeletonBlock("skeleton-line skeleton-line--title")}
+                ${skeletonBlock("skeleton-line skeleton-line--subtitle")}
+              </div>
+              <div class="entry-skeleton__chips">${chips}</div>
+            </div>
+          </section>
           <div class="entry-skeleton__meta">${metaRows}</div>
+          <hr class="section-rule" />
           <div class="entry-skeleton__links">${links}</div>
         </aside>
         <section class="entry-main entry-skeleton__main">
@@ -215,21 +232,32 @@ export function renderEntryLoading(): string {
 }
 
 function renderComparisonsSection(links: string[]) {
+  const validLinks = links
+    .map((link) => safeExternalUrl(link))
+    .filter((link): link is string => Boolean(link));
+
+  if (validLinks.length === 0) {
+    return "";
+  }
+
   return `
     <hr class="section-rule" />
     <section class="sidebar-section">
       <h3>Comparisons</h3>
-      <div class="sidebar-stack">
-        ${links
-          .map((link) => safeExternalUrl(link))
-          .filter((link): link is string => Boolean(link))
-          .map(
-            (link) => `
-              <a class="comparison-link" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">
-                <span class="comparison-link__label">${escapeHtml(trimDisplayUrl(link))}</span>
+      <div class="comparison-list">
+        ${validLinks
+          .map((link) => {
+            const parts = formatComparisonDisplay(link);
+            return `
+              <a class="comparison-row" href="${escapeHtml(link)}" target="_blank" rel="noreferrer" title="${escapeHtml(link)}">
+                <span class="comparison-row__text">
+                  <span class="comparison-row__host">${escapeHtml(parts.host)}</span>
+                  ${parts.path ? `<span class="comparison-row__path">${escapeHtml(parts.path)}</span>` : ""}
+                </span>
+                <span class="comparison-row__icon" aria-hidden="true">${renderExternalIcon()}</span>
               </a>
-            `,
-          )
+            `;
+          })
           .join("")}
       </div>
     </section>
@@ -397,10 +425,13 @@ function renderTrackerActionMenu(tracker: string, actions: TorrentAction[]): str
   const summaryIcon = firstAction.isPrivate
     ? renderPrivateTrackerIcon()
     : renderTrackerIcon(firstAction.tracker || summaryLabel);
+  const summaryClass = firstAction.isPrivate
+    ? "torrent-button torrent-button--private-link torrent-menu__summary"
+    : "torrent-button torrent-menu__summary";
 
   return `
     <details class="torrent-menu">
-      <summary class="torrent-button torrent-menu__summary">${summaryIcon} ${escapeHtml(summaryLabel)}</summary>
+      <summary class="${summaryClass}">${summaryIcon} <span>${escapeHtml(summaryLabel)}</span><span class="torrent-menu__caret">${renderChevronDownIcon()}</span></summary>
       <div class="torrent-menu__panel">
         ${actions.map((action) => renderTrackerActionMenuItem(action)).join("")}
       </div>
@@ -466,7 +497,7 @@ function summarizeTorrentCard(torrents: EntryPayload["torrents"]) {
     isBest,
     dualAudio,
     tags: [...tags].slice(0, 4),
-    sizes: [...trackerSizes.values()].map((size) => formatBytes(size)),
+    sizes: [...new Set([...trackerSizes.values()].map((size) => formatBytes(size)))],
   };
 }
 
@@ -504,7 +535,7 @@ function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
     .slice(0, 12)
     .map((relation) => {
       const node = relation.node!;
-      const title = node.title?.english ?? node.title?.userPreferred ?? String(node.id);
+      const title = node.title?.english ?? node.title?.romaji ?? node.title?.userPreferred ?? String(node.id);
       const posterUrl = safeExternalUrl(node.coverImage?.extraLarge);
       return `
         <a href="/${node.id}" class="relation-card">
@@ -604,6 +635,19 @@ function compareStrings(left: string, right: string) {
   return left.localeCompare(right);
 }
 
+function resolveSecondaryTitle(
+  titles: EntryPayload["entry"]["titles"],
+  primaryTitle: string,
+): string | null {
+  for (const candidate of [titles.romaji, titles.userPreferred, titles.native]) {
+    const trimmed = candidate?.trim();
+    if (trimmed && trimmed !== primaryTitle) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 function renderTrackerLabel(url: string) {
   if (url.includes("nyaa.si")) {
     return "Nyaa";
@@ -614,51 +658,73 @@ function renderTrackerLabel(url: string) {
   return "Public";
 }
 
-function trimDisplayUrl(url: string) {
-  return url.replace(/^https?:\/\//, "");
+function formatComparisonDisplay(rawUrl: string): { host: string; path: string } {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, "");
+    const path = `${parsed.pathname}${parsed.search}`.replace(/^\/+/, "").replace(/\/+$/, "");
+    return { host, path };
+  } catch {
+    return { host: rawUrl.replace(/^https?:\/\//, ""), path: "" };
+  }
 }
 
 export function renderEntryNotFound(alId: number) {
   return `
-    <main class="page page--error">
-      <div class="error-panel">
-        <div class="error-panel__badge">404</div>
-        <div class="error-panel__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search-x"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        </div>
-        <h1>Entry Not Found</h1>
-        <p>We couldn't find a mirrored entry for ID <strong>${alId}</strong> in our catalog database. It may not be tracked yet or was removed.</p>
-        <div class="error-panel__actions">
-          <a class="comparison-link" href="/">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left"><path d="m12 19-7-7 7-7"/><path d="M5 12h14"/></svg>
-            <span>Return to Catalog</span>
-          </a>
-        </div>
+    <div class="error-panel">
+      <div class="error-panel__badge">404</div>
+      <div class="error-panel__icon">
+        ${renderSearchXIcon()}
       </div>
-    </main>
+      <h1>Entry Not Found</h1>
+      <p>We couldn't find a mirrored entry for ID <strong>${alId}</strong> in our catalog database. It may not be tracked yet or was removed.</p>
+      <div class="error-panel__actions">
+        <a class="comparison-link" href="/">
+          ${renderArrowLeftIcon()}
+          <span>Return to Catalog</span>
+        </a>
+      </div>
+    </div>
   `;
 }
 
-export function renderEntryError(alId: number, message: string) {
+export function renderRouteNotFound(pathname: string) {
   return `
-    <main class="page page--error">
-      <div class="error-panel">
-        <div class="error-panel__badge error-panel__badge--error">ERROR</div>
-        <div class="error-panel__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-alert"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12" y1="16" y2="16"/></svg>
-        </div>
-        <h1>Failed to Load Entry</h1>
-        <p>${escapeHtml(message)}</p>
-        <div class="error-panel__actions">
-          <button class="comparison-link" type="button" data-entry-retry>
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-refresh-cw"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-            <span>Retry Loading</span>
-          </button>
-          <a class="comparison-link comparison-link--secondary" href="/">
-            <span>Return to Catalog</span>
-          </a>
-        </div>
+    <div class="error-panel">
+      <div class="error-panel__badge">404</div>
+      <div class="error-panel__icon">
+        ${renderSearchXIcon()}
       </div>
-    </main>
+      <h1>Page Not Found</h1>
+      <p>No mirror page exists at <strong>${escapeHtml(pathname)}</strong>.</p>
+      <div class="error-panel__actions">
+        <a class="comparison-link" href="/">
+          ${renderArrowLeftIcon()}
+          <span>Return to Catalog</span>
+        </a>
+      </div>
+    </div>
+  `;
+}
+
+export function renderEntryError(message: string) {
+  return `
+    <div class="error-panel">
+      <div class="error-panel__badge error-panel__badge--error">ERROR</div>
+      <div class="error-panel__icon">
+        ${renderCircleAlertIcon()}
+      </div>
+      <h1>Failed to Load Entry</h1>
+      <p>${escapeHtml(message)}</p>
+      <div class="error-panel__actions">
+        <button class="comparison-link" type="button" data-entry-retry>
+          ${renderRefreshCwIcon()}
+          <span>Retry Loading</span>
+        </button>
+        <a class="comparison-link comparison-link--secondary" href="/">
+          <span>Return to Catalog</span>
+        </a>
+      </div>
+    </div>
   `;
 }
