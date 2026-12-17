@@ -310,18 +310,26 @@ function renderCatalogLikeSheet(sheet: SheetWorkbookSheet, searchQuery: string):
             .join(""),
         )
         .join("")
-    : `<tr><td class="sheet-table__empty" colspan="${visibleColumns.length + 1}">No rows matched that filter.</td></tr>`;
+    : "";
+
+  const emptyHtml = filteredGroups.length === 0 ? `<div class="sheet-table__empty">No rows matched that filter.</div>` : "";
 
   return {
     html: compactHtml(`
       <div class="sheet-table-shell">
-        <div class="sheet-table-scroll">
-          <table class="sheet-table" aria-label="${escapeHtml(sheet.name)} sheet">
-            <colgroup>${colgroupHtml}</colgroup>
-            <thead><tr>${headerHtml}</tr></thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-        </div>
+        ${
+          filteredGroups.length > 0
+            ? `
+              <div class="sheet-table-scroll">
+                <table class="sheet-table" aria-label="${escapeHtml(sheet.name)} sheet">
+                  <colgroup>${colgroupHtml}</colgroup>
+                  <thead><tr>${headerHtml}</tr></thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              </div>
+            `
+            : emptyHtml
+        }
       </div>
     `),
     matchCount: filteredGroups.reduce((sum, group) => sum + group.rows.length, 0),
@@ -411,7 +419,7 @@ function renderNotesSheet(sheet: SheetWorkbookSheet, searchQuery: string): Rende
                     </colgroup>
                     <thead>
                       <tr>
-                        <th class="sheet-legend-table__title${legendTitleCell ? ` sheet-style-${legendTitleCell.styleId}` : ""}" colspan="2">${escapeHtml(legendTitle)}</th>
+                        <th class="sheet-legend-table__title" colspan="2">${escapeHtml(legendTitle)}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -434,7 +442,7 @@ function renderNotesSheet(sheet: SheetWorkbookSheet, searchQuery: string): Rende
                     </colgroup>
                     <thead>
                       <tr>
-                        <th class="sheet-notes-table__title${titleCell ? ` sheet-style-${titleCell.styleId}` : ""}" colspan="2">${escapeHtml(title)}</th>
+                        <th class="sheet-notes-table__title" colspan="2">${escapeHtml(title)}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -515,7 +523,7 @@ function renderCatalogHeaderHtml(headerRow: SheetWorkbookRow, visibleColumns: Vi
 
       return compactHtml(`
         <th
-          class="sheet-table__head ${column.colClass} sheet-style-${headerCell.styleId}${column.frozen ? " sheet-table__head--frozen" : ""}"
+          class="sheet-table__head ${column.colClass}${column.frozen ? " sheet-table__head--frozen" : ""}"
           scope="col"${inlineWidth}
         >
           <div class="sheet-cell-body"><div class="sheet-cell-text">${escapeHtml(column.label)}</div></div>
@@ -764,15 +772,25 @@ function renderDualAudioCell(cell: TableCell) {
 function renderComparisonCell(cell: TableCell) {
   const urls = extractUrls(cell.display);
   if (urls.length === 0) {
+    const hasExplicitLinks = Boolean(
+      safeExternalUrl(cell.sourceCell.hyperlink) ||
+        cell.sourceCell.richText?.some((run) => Boolean(safeExternalUrl(run.hyperlink))),
+    );
+    if (hasExplicitLinks || cell.display.trim()) {
+      return renderCellBody(cell.sourceCell);
+    }
     return `<div class="sheet-cell-body"><span class="sheet-cell-muted">-</span></div>`;
+  }
+
+  const safeUrls = urls.map((url) => safeExternalUrl(url)).filter((url): url is string => Boolean(url));
+  if (safeUrls.length === 0) {
+    return renderCellBody(cell.sourceCell);
   }
 
   return compactHtml(`
     <div class="sheet-cell-body">
       <div class="sheet-links">
-        ${urls
-          .map((url) => safeExternalUrl(url))
-          .filter((url): url is string => Boolean(url))
+        ${safeUrls
           .map(
             (url) =>
               `<a class="sheet-links__item" href="${escapeHtml(url)}" target="_blank" rel="noreferrer" title="${escapeHtml(url)}">${escapeHtml(url)}</a>`,
@@ -878,7 +896,8 @@ function renderAutoLinkedText(text: string, inlineStyle: string, className: stri
   let match: RegExpExecArray | null;
 
   while ((match = URL_PATTERN.exec(text))) {
-    const [url] = match;
+    const [rawUrl] = match;
+    const { url, suffix } = splitTrailingUrlPunctuation(rawUrl);
     const safeUrl = safeExternalUrl(url);
     const before = text.slice(lastIndex, match.index);
     if (before) {
@@ -887,7 +906,10 @@ function renderAutoLinkedText(text: string, inlineStyle: string, className: stri
     html += safeUrl
       ? `<a class="${linkClass}" href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer"${escapedStyle}>${escapeHtml(url)}</a>`
       : escapeHtml(url);
-    lastIndex = match.index + url.length;
+    if (suffix) {
+      html += `<span${spanClass}${escapedStyle}>${escapeHtml(suffix).replace(/\n/g, "<br />")}</span>`;
+    }
+    lastIndex = match.index + rawUrl.length;
   }
 
   const trailing = text.slice(lastIndex);
@@ -1075,7 +1097,49 @@ function normalizeCellText(value: string | null | undefined) {
 
 function extractUrls(value: string) {
   const matches = value.match(URL_PATTERN);
-  return matches ? [...new Set(matches)] : [];
+  return matches ? [...new Set(matches.map((raw) => splitTrailingUrlPunctuation(raw).url))] : [];
+}
+
+function splitTrailingUrlPunctuation(rawUrl: string): { url: string; suffix: string } {
+  let url = rawUrl;
+  let suffix = "";
+
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?") {
+      suffix = last + suffix;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ")" && countChar(url, ")") > countChar(url, "(")) {
+      suffix = last + suffix;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === "]" && countChar(url, "]") > countChar(url, "[")) {
+      suffix = last + suffix;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === "}" && countChar(url, "}") > countChar(url, "{")) {
+      suffix = last + suffix;
+      url = url.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+
+  return { url, suffix };
+}
+
+function countChar(text: string, target: string): number {
+  let total = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === target) {
+      total += 1;
+    }
+  }
+  return total;
 }
 
 function toSheetColumnPixels(width: number | null | undefined) {

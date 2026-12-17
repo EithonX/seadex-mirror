@@ -14,6 +14,17 @@ on:
       - "tsconfig*.json"
       - "vite.config.mjs"
   workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: Force a fresh deployment even when production output is unchanged.
+        required: false
+        type: boolean
+        default: false
+      refresh_data:
+        description: Refresh mirror data from upstream SeaDex, Google Sheets, and AniList before deploying.
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: seadex-production-publish
@@ -42,7 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -59,6 +70,7 @@ jobs:
         run: npm run data:sync-live
 
       - name: Build static mirror data
+        if: github.event_name == 'workflow_dispatch' && inputs.refresh_data
         env:
           ANILIST_ACCESS_TOKEN: ${{ secrets.ANILIST_ACCESS_TOKEN }}
           MIRROR_STATUS_URL: ${{ format('https://{0}.pages.dev/mirror-data/status.json', secrets.CLOUDFLARE_PAGES_PROJECT_NAME || vars.CLOUDFLARE_PAGES_PROJECT_NAME || 'seadex') }}
@@ -98,10 +110,14 @@ jobs:
         shell: bash
         env:
           SITE_BASE_URL: ${{ format('https://{0}.pages.dev', secrets.CLOUDFLARE_PAGES_PROJECT_NAME || vars.CLOUDFLARE_PAGES_PROJECT_NAME || 'seadex') }}
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy }}
         run: |
           set -euo pipefail
           node scripts/check-site-deployment.mjs --report .site-deploy-report.json
           deploy="$(node -e "const fs=require('fs'); const r=JSON.parse(fs.readFileSync('.site-deploy-report.json','utf8')); process.stdout.write(String(Boolean(r.deploy)));")"
+          if [[ "${FORCE_DEPLOY:-false}" == "true" ]]; then
+            deploy=true
+          fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
       - name: Check whether Surge output changed
@@ -109,10 +125,14 @@ jobs:
         shell: bash
         env:
           SITE_BASE_URL: ${{ format('https://{0}', env.SURGE_DOMAIN) }}
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy }}
         run: |
           set -euo pipefail
           node scripts/check-site-deployment.mjs --report .surge-deploy-report.json
           deploy="$(node -e "const fs=require('fs'); const r=JSON.parse(fs.readFileSync('.surge-deploy-report.json','utf8')); process.stdout.write(String(Boolean(r.deploy)));")"
+          if [[ "${FORCE_DEPLOY:-false}" == "true" ]]; then
+            deploy=true
+          fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
       - name: Mark verified publish inputs
@@ -145,8 +165,13 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ github.token }}
-          wranglerVersion: "4.158.0"
-          command: pages deploy dist --project-name=${{ env.CLOUDFLARE_PAGES_PROJECT_NAME }} --branch=main --commit-dirty=true
+          wranglerVersion: "4.172.1"
+          command: >-
+            pages deploy dist
+            --project-name=${{ env.CLOUDFLARE_PAGES_PROJECT_NAME }}
+            --branch=main
+            --commit-dirty=true
+            ${{ inputs.force_deploy && '--skip-caching' || '' }}
 
       - name: Verify exact Pages deployment
         id: verify-pages-deployment
