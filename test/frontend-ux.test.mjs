@@ -35,3 +35,21 @@ test("unlocking private tracker links preserves the two-column tracker action la
     /\.torrent-card:has\(\.torrent-button--private, \.torrent-button--private-link\) \.torrent-card__actions \{\n\s+grid-template-columns: 1fr 1fr;/u,
   );
 });
+
+test("cover images fall back to the placeholder surface when the AniList CDN fails", async () => {
+  const [html, main, catalog, entry] = await Promise.all(
+    ["html.ts", "main.ts", "catalog-page.ts", "entry-page.ts"].map((name) =>
+      readFile(new URL(`../frontend/src/${name}`, import.meta.url), "utf8").then(normalizeNewlines),
+    ),
+  );
+
+  assert.match(html, /export function installCoverImageFallback\(\)/u);
+  assert.match(html, /document\.addEventListener\(\s*"error",[\s\S]*?true,\s*\)/u);
+  assert.match(html, /dataset\.coverFallback/u);
+  assert.match(main, /installCoverImageFallback\(\);/u);
+  assert.match(catalog, /data-cover-fallback="catalog-title__poster catalog-title__poster--fallback"/u);
+  assert.match(catalog, /data-cover-fallback="catalog-mobile-item__poster-fallback"/u);
+  assert.match(entry, /data-cover-fallback="poster-fallback" data-cover-fallback-text="Cover art failed to load\."/u);
+  assert.match(entry, /data-cover-fallback="poster-fallback poster-fallback--small" data-cover-fallback-text="No art"/u);
+  assert.match(main, /data-cover-fallback="poster-fallback poster-fallback--tiny" data-cover-fallback-text="No art"/u);
+});

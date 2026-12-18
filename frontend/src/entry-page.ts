@@ -76,7 +76,7 @@ export function renderEntryContent(payload: EntryPayload): string {
             <div class="entry-hero__poster">
               ${
                 posterUrl
-                  ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(entry.titles.display)} cover" />`
+                  ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(entry.titles.display)} cover" decoding="async" data-cover-fallback="poster-fallback" data-cover-fallback-text="Cover art failed to load." />`
                   : `<div class="poster-fallback">No poster art was included in the snapshot.</div>`
               }
             </div>
@@ -542,7 +542,7 @@ function renderRelationsSection(relations: EntryPayload["entry"]["relations"]) {
           <div class="relation-card__poster">
             ${
               posterUrl
-                ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(title)} cover" />`
+                ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(title)} cover" loading="lazy" decoding="async" data-cover-fallback="poster-fallback poster-fallback--small" data-cover-fallback-text="No art" />`
                 : `<div class="poster-fallback poster-fallback--small">No art</div>`
             }
           </div>
