@@ -49,6 +49,28 @@ export function isTypingTarget(target: EventTarget | null) {
   );
 }
 
+export function installCoverImageFallback() {
+  document.addEventListener(
+    "error",
+    (event) => {
+      const image = event.target;
+      if (!(image instanceof HTMLImageElement) || !image.dataset.coverFallback) {
+        return;
+      }
+      const fallback = document.createElement("div");
+      fallback.className = image.dataset.coverFallback;
+      const text = image.dataset.coverFallbackText ?? "";
+      if (text) {
+        fallback.textContent = text;
+      } else {
+        fallback.setAttribute("aria-hidden", "true");
+      }
+      image.replaceWith(fallback);
+    },
+    true,
+  );
+}
+
 const DEFAULT_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set(["https:", "http:"]);
 
 export function safeExternalUrl(

@@ -35,7 +35,15 @@ import {
   renderRouteNotFound,
 } from "./entry-page";
 import { formatCatalogFormat, formatDate } from "./format";
-import { debounce, escapeHtml, isTypingTarget, query, safeExternalUrl, type CancelableFn } from "./html";
+import {
+  debounce,
+  escapeHtml,
+  installCoverImageFallback,
+  isTypingTarget,
+  query,
+  safeExternalUrl,
+  type CancelableFn,
+} from "./html";
 import {
   renderChevronLeftIcon,
   renderChevronRightIcon,
@@ -235,6 +243,7 @@ function hydrateAboutStats(status: MirrorStatus) {
 }
 
 function wireShellOnce() {
+  installCoverImageFallback();
   wireThemeToggle();
   syncSearchShortcutHint();
   closeSearchDialogRef = wireSearchDialog();
@@ -1294,7 +1303,7 @@ function wireSearchDialog(): () => void {
                 <div class="search-result__poster">
                   ${
                     posterUrl
-                      ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(item.titles.display)} cover" />`
+                      ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(item.titles.display)} cover" loading="lazy" decoding="async" data-cover-fallback="poster-fallback poster-fallback--tiny" data-cover-fallback-text="No art" />`
                       : `<div class="poster-fallback poster-fallback--tiny">No art</div>`
                   }
                 </div>

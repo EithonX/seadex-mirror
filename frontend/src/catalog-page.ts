@@ -142,7 +142,7 @@ export function renderCatalogRow(item: CatalogItem) {
     <tr class="catalog-row" data-entry-link="/${item.alId}" data-entry-id="${item.alId}">
       <td>
         <div class="catalog-title">
-          ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" class="catalog-title__poster" alt="" loading="lazy" />` : `<div class="catalog-title__poster catalog-title__poster--fallback"></div>`}
+          ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" class="catalog-title__poster" alt="" loading="lazy" decoding="async" data-cover-fallback="catalog-title__poster catalog-title__poster--fallback" />` : `<div class="catalog-title__poster catalog-title__poster--fallback"></div>`}
           <div class="catalog-title__text-group">
             <a href="/${item.alId}" class="catalog-title__text catalog-title__link">${escapeHtml(item.titles.display)}</a>
             ${item.incomplete ? `<span class="micro-tag micro-tag--warn">Incomplete</span>` : ""}
@@ -191,7 +191,7 @@ export function renderCatalogMobileCard(item: CatalogItem) {
   return `
     <article class="catalog-mobile-item" data-entry-link="/${item.alId}" data-entry-id="${item.alId}">
       <div class="catalog-mobile-item__poster">
-        ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" alt="" loading="lazy" />` : `<div class="catalog-mobile-item__poster-fallback"></div>`}
+        ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" alt="" loading="lazy" decoding="async" data-cover-fallback="catalog-mobile-item__poster-fallback" />` : `<div class="catalog-mobile-item__poster-fallback"></div>`}
       </div>
 
       <div class="catalog-mobile-item__title">
