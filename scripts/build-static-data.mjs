@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -6,6 +7,7 @@ import { normalizeWorkbookArgbColor } from "../shared/sheet-style-sanitizer.mjs"
 import { resolveSeaDexTorrentUrl } from "../shared/tracker-links.mjs";
 import { replaceDirectoryAtomically, pathExists } from "./lib/atomic-directory.mjs";
 import { HttpRequestError, fetchWithRetry, readJsonResponse, readResponseBuffer, readTextResponse } from "./lib/http.mjs";
+import { hasProtoAccessor, planProtoGuard } from "./lib/proto-pollution-guard.mjs";
 import {
   fetchConsistentSeaDexSnapshot,
   fetchSeaDexMutationGuard,
@@ -2278,12 +2280,35 @@ function logStep(message) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    if (error instanceof HttpRequestError && error.url) {
-      console.error(`${PROGRESS_PREFIX} Failing request: ${error.url}`);
-    }
-    console.error(`${PROGRESS_PREFIX} Snapshot build aborted; any previous mirror data was left untouched.`);
-    process.exitCode = 1;
+  const plan = planProtoGuard({
+    protoAccessorPresent: hasProtoAccessor(),
+    env: process.env,
+    execArgv: process.execArgv,
+    scriptPath: resolve(process.argv[1]),
+    args: process.argv.slice(2),
   });
+
+  if (plan.action === "fail") {
+    console.error(plan.message);
+    process.exitCode = 1;
+  } else if (plan.action === "reexec") {
+    const child = spawnSync(process.execPath, plan.nodeArgs, { env: plan.env, stdio: "inherit" });
+    if (child.error) {
+      console.error(`Could not restart the snapshot build with --disable-proto=delete: ${child.error.message}`);
+      process.exitCode = 1;
+    } else if (child.signal) {
+      process.kill(process.pid, child.signal);
+    } else {
+      process.exitCode = child.status ?? 1;
+    }
+  } else {
+    main().catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      if (error instanceof HttpRequestError && error.url) {
+        console.error(`${PROGRESS_PREFIX} Failing request: ${error.url}`);
+      }
+      console.error(`${PROGRESS_PREFIX} Snapshot build aborted; any previous mirror data was left untouched.`);
+      process.exitCode = 1;
+    });
+  }
 }
