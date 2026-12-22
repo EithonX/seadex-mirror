@@ -8,6 +8,7 @@ import { resolveSeaDexTorrentUrl } from "../shared/tracker-links.mjs";
 import { replaceDirectoryAtomically, pathExists } from "./lib/atomic-directory.mjs";
 import { HttpRequestError, fetchWithRetry, readJsonResponse, readResponseBuffer, readTextResponse } from "./lib/http.mjs";
 import { hasProtoAccessor, planProtoGuard } from "./lib/proto-pollution-guard.mjs";
+import { inspectWorkbookArchive } from "./lib/workbook-archive-guard.mjs";
 import {
   fetchConsistentSeaDexSnapshot,
   fetchSeaDexMutationGuard,
@@ -969,6 +970,7 @@ async function fetchSheetWorkbookSnapshot(sheetWorkbookUrl, retryLimit) {
     maxBytes: MAX_WORKBOOK_BYTES,
     label: "SeaDex workbook",
   });
+  inspectWorkbookArchive(workbookBuffer);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(workbookBuffer);
   const publishedRichTextLinks = await fetchPublishedSheetRichTextLinks(
