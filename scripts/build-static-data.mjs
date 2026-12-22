@@ -2068,12 +2068,6 @@ function assertAniListEnrichmentSafe({ anilistResult, existingSnapshot, sourceEn
     return;
   }
 
-  if (anilistResult.stats.apiUnresolved > 0) {
-    throw new Error(
-      `AniList enrichment resolved ${anilistResult.media.size}/${sourceEntryCount} active entry record(s) with ${anilistResult.stats.apiUnresolved} unresolved after API failure; refusing to publish an incomplete snapshot.`,
-    );
-  }
-
   if (anilistResult.media.size === 0) {
     throw new Error(
       `AniList enrichment resolved 0/${sourceEntryCount} active entry record(s); refusing to publish an incomplete snapshot.`,

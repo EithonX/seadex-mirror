@@ -315,7 +315,7 @@ test("fresh build fails closed when AniList is unavailable and no previous cache
   assert.equal(fixture.counters.aniList, 1, "terminal 403 must stop after the first AniList request");
 });
 
-test("source growth fails closed when AniList cannot resolve the newly added entry", async (t) => {
+test("source growth publishes when AniList cannot resolve only the newly added entry", async (t) => {
   const fixture = await startFixtureServer();
   const outputDir = await mkdtemp(join(tmpdir(), "seadex-new-entry-anilist-failure-"));
   t.after(async () => {
@@ -339,10 +339,11 @@ test("source growth fails closed when AniList cannot resolve the newly added ent
   fixture.setAniListForbidden(true);
   fixture.resetCounters();
 
-  await assert.rejects(
-    runBuilder(commonArgs),
-    /resolved 2\/3 active entry record\(s\).*refusing to publish an incomplete snapshot/u,
-  );
+  const result = await runBuilder(commonArgs);
+  assert.match(result.stdout, /"action": "rebuilt"/u);
+  assert.match(result.stdout, /"entries": 3/u);
+  assert.match(result.stdout, /"anilistMedia": 2/u);
+  assert.match(result.stdout, /"apiUnresolved": 1/u);
   assert.ok(fixture.counters.fullEntryPages > 0, "a changed source must still perform the full SeaDex crawl");
   assert.equal(fixture.counters.aniList, 1, "terminal AniList 403 must stop after the first unresolved batch");
 });
