@@ -46,7 +46,8 @@ npm run dev
 
 AniList authentication is optional. Without a token, the builder uses the public GraphQL API.
 
-## Commands
+<details>
+<summary><b>Commands</b></summary>
 
 | Command | What it does |
 |---|---|
@@ -65,7 +66,10 @@ AniList authentication is optional. Without a token, the builder uses the public
 | `npm run deploy:bootstrap` | Bootstrap Cloudflare from the existing verified local snapshot |
 | `npm run deploy:surge-bootstrap` | Bootstrap Surge from the same verified local snapshot |
 
-## Data pipeline
+</details>
+
+<details>
+<summary><b>Data pipeline</b></summary>
 
 The builder:
 
@@ -79,7 +83,10 @@ The builder:
 
 Generated data lives under `frontend/public/mirror-data/` and is intentionally gitignored.
 
-## Recovery
+</details>
+
+<details>
+<summary><b>Recovery</b></summary>
 
 The verified site is published independently to Cloudflare Pages and Surge. Both hosts serve the same `snapshotId`, mirror manifest, and `site-build.json` fingerprint.
 
@@ -92,7 +99,10 @@ npm run verify:mirror-data
 
 Scheduled checks also compare Surge with the primary deployment and repair the secondary mirror when it falls behind.
 
-## Deployment
+</details>
+
+<details>
+<summary><b>Deployment</b></summary>
 
 Deployment uses one verified `dist/` tree for both Cloudflare Pages and Surge. Provider publication is skipped independently when that host already serves the same site fingerprint.
 
@@ -130,9 +140,21 @@ After the domain exists, create a domain-scoped automation token with `npm exec 
 
 GitHub Actions are pinned to immutable commit SHAs. Cloudflare, Surge, and AniList credentials are exposed only to the steps that require them.
 
-## Caching
+</details>
+
+<details>
+<summary><b>Caching</b></summary>
 
 Hashed frontend assets are cached immutably. Mirror JSON uses revalidation, allowing browsers to reuse unchanged responses while avoiding long-lived mixtures of data from different deployments.
+
+</details>
+
+<details>
+<summary><b>Upstream domains</b></summary>
+
+The canonical SeaDex website and API now use `https://seadex.moe`. The published workbook and optional sheet embed still use the separate, working `sheet.releases.moe` endpoint until SeaDex announces a replacement. The mirror does not rewrite the workbook's Google-hosted source.
+
+</details>
 
 ## Security
 
@@ -145,10 +167,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [GNU General Public License v3.0](LICENSE)
-
-## Upstream domains
-
-The canonical SeaDex website and API now use `https://seadex.moe`. The published workbook and optional sheet embed still use the separate, working `sheet.releases.moe` endpoint until SeaDex announces a replacement. The mirror does not rewrite the workbook's Google-hosted source.
 
 ## Credits
 
