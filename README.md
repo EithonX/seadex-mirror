@@ -8,7 +8,8 @@ An unofficial static mirror of [SeaDex](https://seadex.moe) ([source](https://gi
 
 **Primary:** [seadex.pages.dev](https://seadex.pages.dev) · **Backup:** [seadex.surge.sh](https://seadex.surge.sh)
 
-## How it works
+<details>
+<summary><b>How it works</b></summary>
 
 ```mermaid
 flowchart LR
@@ -26,6 +27,8 @@ The builder pulls SeaDex entries and torrent data, mirrors the published workboo
 There is no database or server-side application runtime. Browsing the mirror requires no API keys.
 
 Builds fail closed: incomplete or inconsistent upstream data does not replace the previous known-good snapshot.
+
+</details>
 
 ## Getting started
 
@@ -156,19 +159,6 @@ The canonical SeaDex website and API now use `https://seadex.moe`. The published
 
 </details>
 
-## Security
+[GPL-3.0](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-See [SECURITY.md](SECURITY.md) for vulnerability reporting.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[GNU General Public License v3.0](LICENSE)
-
-## Credits
-
-- [SeaDex](https://seadex.moe) ([source](https://github.com/seadex-moe/seadex)) — upstream project and data
-- [AniList](https://anilist.co) — anime metadata
+Credits: [SeaDex](https://seadex.moe) ([source](https://github.com/seadex-moe/seadex)) for the upstream project and data, [AniList](https://anilist.co) for anime metadata.
