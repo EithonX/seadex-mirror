@@ -165,7 +165,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ github.token }}
-          wranglerVersion: "4.172.1"
           command: >-
             pages deploy dist
             --project-name=${{ env.CLOUDFLARE_PAGES_PROJECT_NAME }}
